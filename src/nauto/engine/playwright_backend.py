@@ -163,6 +163,22 @@ class PlaywrightSession:
     def driver(self) -> PageDriver:
         return self._driver
 
+    async def capture_frame(self, *, quality: int, timeout_ms: float) -> bytes | None:
+        page = self._driver.page
+        if page.is_closed():
+            return None
+        # caret="initial" and animations="allow" leave the page's styles and animations
+        # alone (other modes restyle the page or fast-forward animations while capturing),
+        # so watching a job never changes what the job sees.
+        return await page.screenshot(
+            type="jpeg",
+            quality=quality,
+            scale="css",
+            caret="initial",
+            animations="allow",
+            timeout=timeout_ms,
+        )
+
     async def close(self) -> None:
         await self._context.close()
 

@@ -22,6 +22,7 @@ import TableToolbar from './TableToolbar.jsx'
 export default function OrdersTable({
   busy,
   catalog,
+  email = true,
   onError,
   onScan,
   onSend,
@@ -164,17 +165,20 @@ export default function OrdersTable({
           showLastButton
           sx={{ flex: 1 }}
         />
-        <TextField
-          label="Email report to"
-          size="small"
-          type="email"
-          value={receipt}
-          onChange={(event) => setReceipt(event.target.value)}
-          sx={{ width: 280 }}
-        />
+        {email && (
+          <TextField
+            label="Email report to"
+            placeholder="optional"
+            size="small"
+            type="email"
+            value={receipt}
+            onChange={(event) => setReceipt(event.target.value)}
+            sx={{ width: 280 }}
+          />
+        )}
         <Button
           color="secondary"
-          disabled={busy || rows.length === 0 || !receipt}
+          disabled={busy || rows.length === 0}
           endIcon={<SendIcon />}
           onClick={onSend}
           variant="contained"
@@ -182,7 +186,7 @@ export default function OrdersTable({
           Send
         </Button>
         <Button
-          disabled={busy || rows.length === 0 || !receipt}
+          disabled={busy || rows.length === 0}
           endIcon={<CenterFocusWeakIcon />}
           onClick={onScan}
           variant="contained"

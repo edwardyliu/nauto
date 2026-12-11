@@ -40,6 +40,10 @@ class Session(Protocol):
     @property
     def driver(self) -> PageDriver: ...
 
+    async def capture_frame(self, *, quality: int, timeout_ms: float) -> bytes | None:
+        """A JPEG of the page as it is now (for live view), or `None` if there is none."""
+        ...
+
     async def close(self) -> None: ...
 
 

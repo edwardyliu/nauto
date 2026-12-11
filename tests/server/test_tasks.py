@@ -13,7 +13,7 @@ from rq.job import Job as QueueJob
 from rq.serializers import JSONSerializer
 from rq.timeouts import TimerDeathPenalty
 
-from nauto import Runner, RunnerConfig
+from nauto import Runner
 from nauto.errors import ConfigError
 from nauto.results import JobResult, RunReport, Status, StepResult, WorkflowResult
 from nauto.server import create_app, tasks
@@ -22,6 +22,7 @@ from nauto.server.planning import ReportLine, plan_jobs, plan_scan
 from nauto.server.report import build_csv, build_message, csv_safe
 from nauto.server.requests import TaskRequest
 from nauto.server.settings import ServerSettings, runner_config
+from nauto.server.store import task_store
 from tests.support import FakeBackend, FakeDriver
 
 CATALOG = Catalog.load(internal_envs=("DELTA",))
@@ -138,13 +139,18 @@ def test_execute_plan_runs_jobs_and_emails(monkeypatch: pytest.MonkeyPatch) -> N
 
     monkeypatch.setattr(tasks, "send", capture)
     backend = FakeBackend(driver_factory=lambda: FakeDriver(values={}))
-    runner = Runner(RunnerConfig(screenshot_on_failure=False), backend=backend)
+    connection = fakeredis.FakeRedis()
     task = request(
         {"orderId": "o-1"},
         {"usrId": "ann", "env": "TEST", "name": "TEST PRINTF"},
     )
     summary = tasks.execute_plan(
-        plan_jobs(task, CATALOG), task, "t1", ServerSettings(), runner=runner
+        plan_jobs(task, CATALOG),
+        "t1",
+        ServerSettings(),
+        receipt=task.receipt,
+        connection=connection,
+        backend=backend,
     )
     assert summary["passed"] == 1
     assert summary["emailed"] is True
@@ -152,6 +158,25 @@ def test_execute_plan_runs_jobs_and_emails(monkeypatch: pytest.MonkeyPatch) -> N
     (message,) = sent
     csv_part = next(message.iter_attachments())
     assert "I am Hyper! my name is Edward Y. Liu!" in csv_part.get_content()
+    record = task_store(connection, ServerSettings()).get("t1")
+    assert record is not None
+    assert (record["status"], record["jobs_done"], record["emailed"]) == ("passed", 1, True)
+    assert record["result"]["rows"][0]["name"] == "TEST PRINTF"
+
+
+def test_tasks_without_receipt_are_not_emailed(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(tasks, "send", lambda message, smtp: pytest.fail("no email expected"))
+    task = TaskRequest.model_validate(
+        {"data": [{"usrId": "ann", "env": "TEST", "name": "TEST PRINTF"}]}
+    )
+    summary = tasks.execute_plan(
+        plan_jobs(task, CATALOG),
+        "t2",
+        ServerSettings(),
+        connection=fakeredis.FakeRedis(),
+        backend=FakeBackend(),
+    )
+    assert (summary["passed"], summary["emailed"]) == (1, False)
 
 
 def test_api_queue_worker_round_trip(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
@@ -161,7 +186,8 @@ def test_api_queue_worker_round_trip(monkeypatch: pytest.MonkeyPatch, tmp_path: 
     app = create_app(ServerSettings(trusted_hosts=("localhost",)), queue=queue, catalog=CATALOG)
     client = app.test_client()
     monkeypatch.setattr(
-        "nauto.server.tasks.Runner", lambda config: Runner(config, backend=FakeBackend())
+        "nauto.server.tasks.Runner",
+        lambda config, **kwargs: Runner(config, **{**kwargs, "backend": FakeBackend()}),
     )
     monkeypatch.setattr(tasks, "send", lambda message, smtp: False)
     response = client.post(
@@ -186,6 +212,13 @@ def test_api_queue_worker_round_trip(monkeypatch: pytest.MonkeyPatch, tmp_path: 
     ).latest_result()
     assert status["job_result"]["passed"] == 1
     assert status["job_result"]["rows"][0]["usrId"] == "ann"
+    task = client.get(f"/api/tasks/{task_id}").get_json()["data"]
+    assert (task["status"], task["kind"], task["jobs_passed"]) == ("passed", "job", 1)
+    assert [job["status"] for job in task["jobs"]] == ["passed"]
+    events = client.get(f"/api/tasks/{task_id}/events").get_json()["data"]["events"]
+    kinds = [event["kind"] for event in events]
+    assert (kinds[0], kinds[-1]) == ("log", "log"), "worker notes frame the run"
+    assert "job_finished" in kinds
 
 
 def test_settings_from_env() -> None:

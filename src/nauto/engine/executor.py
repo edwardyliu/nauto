@@ -9,7 +9,9 @@ Per step the executor:
 4. records a :class:`~nauto.results.StepResult`. Failures never propagate: a failed step
    either stops the workflow (remaining steps are ``skipped``) or, for ``optional`` steps,
    is recorded as ``ignored``. ``retries`` re-attempts failing browser steps with a short
-   backoff; template and policy errors are deterministic and never retried.
+   backoff; template and policy errors are deterministic and never retried;
+5. emits ``step_started`` / ``step_finished`` (and ``log`` for log steps) run events.
+   Log steps are also written to the ``nauto.script`` logger at their level.
 
 Secrets are redacted from everything recorded. Cancellation (job timeout, Ctrl+C,
 fail-fast) is never swallowed; the :class:`WorkflowRecorder` keeps partial results.
@@ -29,6 +31,7 @@ from nauto.engine.backend import DriverOutput, PageDriver
 from nauto.engine.network import NetworkGuard
 from nauto.engine.redact import Redactor
 from nauto.errors import PolicyViolationError, TemplateError
+from nauto.events import JobEvents
 from nauto.ir import (
     Back,
     BaseStep,
@@ -45,6 +48,7 @@ from nauto.ir import (
     WaitForLoadState,
     WaitForUrl,
     Workflow,
+    action_name,
 )
 from nauto.jobs import WorkflowRun
 from nauto.results import Artifact, Status, StepResult, WorkflowResult
@@ -53,10 +57,17 @@ from nauto.template import render_step
 __all__ = ["Executor", "JobState", "WorkflowRecorder", "describe_error"]
 
 logger = logging.getLogger("nauto.executor")
+script_logger = logging.getLogger("nauto.script")
 
 _GRACE_SECONDS: Final = 5.0
 _NAVIGATION_STEPS: Final = (Goto, Reload, Back, Forward, WaitForUrl, WaitForLoadState)
 _MAX_ERROR_LENGTH: Final = 600
+_LOG_LEVELS: Final = {
+    "debug": logging.DEBUG,
+    "info": logging.INFO,
+    "warning": logging.WARNING,
+    "error": logging.ERROR,
+}
 
 
 def describe_error(exc: BaseException) -> str:
@@ -84,6 +95,7 @@ class JobState:
     """Variables written at runtime; visible to later workflows of the job."""
     outputs: list[str] = field(default_factory=list)
     saved: list[Artifact] = field(default_factory=list)
+    events: JobEvents = field(default_factory=JobEvents.disabled)
 
 
 @dataclass
@@ -165,13 +177,35 @@ class Executor:
         workflow = run.workflow
         variables = {**workflow.variables, **job_variables, **state.carried, **run.variables}
         context = {"job": job_id, "workflow": workflow.name}
+        events = state.events
+        await events(
+            "workflow_started", workflow=workflow.name, env=workflow.env, steps=len(workflow.steps)
+        )
         for index, step in enumerate(workflow.steps):
             if recorder.failed:
                 break
             recorder.running = index
+            await events(
+                "step_started",
+                workflow=workflow.name,
+                step=index,
+                action=action_name(type(step)),
+                label=step.label,
+            )
             result = await self._run_step(index, step, driver, variables, state, recorder.outputs)
             recorder.steps.append(result)
             recorder.running = None
+            if isinstance(step, Log) and result.status is Status.PASSED:
+                message = result.value or ""
+                script_logger.log(
+                    _LOG_LEVELS[step.level],
+                    "%s",
+                    message,
+                    extra={"nauto": {**context, "step": index}},
+                )
+                await events(
+                    "log", workflow=workflow.name, step=index, level=step.level, message=message
+                )
             logger.info(
                 "step %d %s %s",
                 index,
@@ -187,6 +221,17 @@ class Executor:
                         **({"error": result.error} if result.error else {}),
                     }
                 },
+            )
+            await events(
+                "step_finished",
+                workflow=workflow.name,
+                step=index,
+                action=result.action,
+                label=result.label,
+                status=result.status.value,
+                duration_ms=result.duration_ms,
+                attempts=result.attempts,
+                error=result.error,
             )
             if result.status is Status.FAILED and self._config.screenshot_on_failure:
                 await self._failure_screenshot(driver, state, workflow.name, index)
@@ -306,6 +351,7 @@ class Executor:
                 extension="png",
             )
         state.saved.append(artifact)
+        await state.events("artifact", name=artifact.name, type=artifact.kind, size=artifact.size)
 
     async def _failure_screenshot(
         self, driver: PageDriver, state: JobState, workflow: str, index: int

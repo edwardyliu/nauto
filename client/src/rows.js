@@ -35,12 +35,7 @@ export function exportCsv(rows, filename) {
     rows.map(({ id: _id, ...row }) => row),
     { columns: FIELDS, escapeFormulae: true },
   )
-  const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }))
-  const link = document.createElement('a')
-  link.href = url
-  link.download = filename
-  link.click()
-  URL.revokeObjectURL(url)
+  download(csv, filename)
 }
 
 export function matches(row, query) {
@@ -52,4 +47,38 @@ export function matches(row, query) {
 export function compareBy(field, direction) {
   const sign = direction === 'desc' ? -1 : 1
   return (a, b) => sign * a[field].localeCompare(b[field], undefined, { numeric: true })
+}
+
+function download(csv, filename) {
+  const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }))
+  const link = document.createElement('a')
+  link.href = url
+  link.download = filename
+  link.click()
+  URL.revokeObjectURL(url)
+}
+
+const RESULT_FIELDS = ['usrId', 'env', 'name', 'status', 'orderId', 'memos', 'error']
+
+// Download a task's result rows as CSV (formula-like cells escaped).
+export function exportResults(rows, filename) {
+  download(Papa.unparse(rows, { columns: RESULT_FIELDS, escapeFormulae: true }), filename)
+}
+
+// Parse CSV text (header row first) into data rows for a direct run.
+export function parseDataRows(text) {
+  if (!text.trim()) return []
+  const parsed = Papa.parse(text.trim(), { header: true, skipEmptyLines: 'greedy' })
+  // A single column has no delimiter to detect; that is not a problem.
+  const errors = parsed.errors.filter((error) => error.code !== 'UndetectableDelimiter')
+  if (errors.length > 0) {
+    const [first] = errors
+    throw new Error(`data rows, line ${(first.row ?? 0) + 2}: ${first.message}`)
+  }
+  if (parsed.data.length > MAX_IMPORT_ROWS) {
+    throw new Error(`more than ${MAX_IMPORT_ROWS} data rows`)
+  }
+  return parsed.data.map((row) =>
+    Object.fromEntries(Object.entries(row).map(([key, value]) => [key.trim(), String(value ?? '')])),
+  )
 }

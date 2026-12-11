@@ -169,7 +169,13 @@ def test_ui_is_served_safely(queue: Queue, tmp_path: Path) -> None:
         with client.get(path) as response:  # file responses must be closed
             return response.status_code, response.get_data()
 
+    def caching(path: str) -> str | None:
+        with client.get(path) as response:
+            return response.headers.get("Cache-Control")
+
     assert fetch("/") == (200, b"<html>nauto ui</html>")
+    assert caching("/") == "no-cache"
+    assert caching("/assets/app.js") == "public, max-age=31536000, immutable"
     assert fetch("/assets/app.js")[0] == 200
     assert fetch("/../secret.txt")[0] == 404
     assert fetch("/%2e%2e/secret.txt")[0] == 404

@@ -4,7 +4,6 @@ import DeleteSweepIcon from '@mui/icons-material/DeleteSweep'
 import FileDownloadIcon from '@mui/icons-material/FileDownload'
 import FileUploadIcon from '@mui/icons-material/FileUpload'
 import SearchIcon from '@mui/icons-material/Search'
-import Box from '@mui/material/Box'
 import IconButton from '@mui/material/IconButton'
 import InputAdornment from '@mui/material/InputAdornment'
 import TextField from '@mui/material/TextField'
@@ -40,16 +39,7 @@ export default function TableToolbar({
     >
       <AddOrderDialog catalog={catalog} onAdd={onAdd} />
       <Typography variant={highlighted ? 'subtitle1' : 'h6'} sx={{ flex: '1 1 100%' }}>
-        {highlighted ? (
-          `${numSelected} selected`
-        ) : (
-          <>
-            <Box component="span" sx={{ fontWeight: 700, fontSize: '1.6em', mr: 1 }}>
-              nauto
-            </Box>
-            job service
-          </>
-        )}
+        {highlighted ? `${numSelected} selected` : 'Rows to run'}
       </Typography>
       {highlighted ? (
         <>

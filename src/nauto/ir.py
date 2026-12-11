@@ -104,6 +104,7 @@ WaitUntil = Literal["load", "domcontentloaded", "networkidle", "commit"]
 LoadState = Literal["load", "domcontentloaded", "networkidle"]
 ElementState = Literal["attached", "detached", "visible", "hidden"]
 MouseButton = Literal["left", "right", "middle"]
+LogLevel = Literal["debug", "info", "warning", "error"]
 Modifier = Literal["Alt", "Control", "ControlOrMeta", "Meta", "Shift"]
 
 
@@ -605,7 +606,7 @@ class Extract(BaseStep):
 
 
 class Log(BaseStep):
-    """Append a message to the job's outputs (and optionally store it)."""
+    """Write a message to the job's log and outputs (and optionally store it)."""
 
     positional = ("message",)
     body = "message"
@@ -613,6 +614,8 @@ class Log(BaseStep):
     action: Literal["log"] = "log"
     message: Text
     """Message; may reference variables."""
+    level: LogLevel = "info"
+    """Severity shown in live logs: debug, info, warning or error (logging never fails a step)."""
     into: VariableName | None = None
     """Also store the rendered message in this variable."""
 
@@ -767,6 +770,7 @@ ALIASES: Final[Mapping[str, tuple[str, Mapping[str, object]]]] = MappingProxyTyp
         "select_option": ("select", {}),
         "print": ("log", {}),
         "echo": ("log", {}),
+        "warn": ("log", {"level": "warning"}),
     }
 )
 """Alternative action names accepted by every parser: alias → (action, fixed fields)."""

@@ -32,6 +32,7 @@ from nauto.errors import (
     PolicyViolationError,
     TemplateError,
 )
+from nauto.events import EventHandler, RunEvent
 from nauto.ir import ACTIONS, Step, Workflow
 from nauto.jobs import Job, WorkflowRun
 from nauto.parsers import Limits, load, load_rows, loads
@@ -43,6 +44,7 @@ __all__ = [
     "BrowserCrashedError",
     "BrowserLaunchError",
     "ConfigError",
+    "EventHandler",
     "Job",
     "JobResult",
     "Limits",
@@ -50,6 +52,7 @@ __all__ = [
     "NetworkPolicy",
     "ParseError",
     "PolicyViolationError",
+    "RunEvent",
     "RunReport",
     "Runner",
     "RunnerConfig",
@@ -80,11 +83,13 @@ def run(
     *,
     config: RunnerConfig | None = None,
     fail_fast: bool = False,
+    on_event: EventHandler | None = None,
 ) -> RunReport:
     """Synchronously run workflows or jobs and return the report.
 
     Starts browsers, runs everything with the configured concurrency and always closes
-    the browsers. Inside async code use :class:`Runner` instead.
+    the browsers. ``on_event`` receives live :class:`RunEvent` objects (see
+    :mod:`nauto.events`). Inside async code use :class:`Runner` instead.
     """
     try:
         asyncio.get_running_loop()
@@ -95,4 +100,4 @@ def run(
             "nauto.run() cannot be called from a running event loop; "
             "use 'async with nauto.Runner(...) as runner: await runner.run(...)'"
         )
-    return asyncio.run(Runner(config).run(jobs, fail_fast=fail_fast))
+    return asyncio.run(Runner(config, on_event=on_event).run(jobs, fail_fast=fail_fast))

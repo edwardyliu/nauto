@@ -19,6 +19,12 @@ Failure handling
   are reported as ``skipped``.
 * Cancelling the run (Ctrl+C) cancels in-flight jobs; every context and browser is still
   closed on the way out.
+
+Observability
+-------------
+``on_event`` receives :class:`~nauto.events.RunEvent` objects as jobs progress (see
+:mod:`nauto.events`). With ``live_view_interval`` set, a frame task per job sends JPEG
+screenshots of the page as ``frame`` events, plus a final one before the context closes.
 """
 
 from __future__ import annotations
@@ -40,6 +46,7 @@ from nauto.engine.network import NetworkGuard
 from nauto.engine.pool import BrowserPool, Lease
 from nauto.engine.redact import Redactor
 from nauto.errors import BrowserCrashedError, BrowserLaunchError
+from nauto.events import EventEmitter, EventHandler, JobEvents
 from nauto.ir import Workflow
 from nauto.jobs import Job
 from nauto.results import JobResult, RunReport, Status, WorkflowResult
@@ -49,6 +56,7 @@ __all__ = ["Runner"]
 logger = logging.getLogger("nauto.runner")
 
 _SESSION_CLOSE_TIMEOUT: Final = 10.0
+_FRAME_TIMEOUT: Final = 5.0
 
 
 def _now() -> datetime:
@@ -73,8 +81,10 @@ class Runner:
         config: RunnerConfig | None = None,
         *,
         backend: Backend[Any] | None = None,
+        on_event: EventHandler | None = None,
     ) -> None:
         self.config = config or RunnerConfig()
+        self._events = EventEmitter(on_event)
         if backend is None:
             from nauto.engine.playwright_backend import PlaywrightBackend
 
@@ -183,6 +193,7 @@ class Runner:
             for index, job in pending:  # shared iterator: each job is taken exactly once
                 if stop.is_set():
                     result = self._skipped(job, "not started: an earlier job failed (fail-fast)")
+                    await self._finished(result)
                 else:
                     result = await self.run_job(job)
                     if fail_fast and not result.ok:
@@ -225,7 +236,7 @@ class Runner:
         while True:
             attempt += 1
             try:
-                return await self._attempt(job, attempt, started, clock)
+                result = await self._attempt(job, attempt, started, clock)
             except (BrowserCrashedError, BrowserLaunchError) as exc:
                 if attempt <= self.config.job_retries:
                     logger.warning(
@@ -237,7 +248,7 @@ class Runner:
                         extra={"nauto": {"job": job.id, "attempt": attempt}},
                     )
                     continue
-                return JobResult(
+                result = JobResult(
                     job_id=job.id,
                     name=job.label,
                     status=Status.FAILED,
@@ -247,20 +258,42 @@ class Runner:
                     duration_ms=round((time.perf_counter() - clock) * 1000, 1),
                     error=str(exc),
                 )
+            await self._finished(result)
+            return result
+
+    async def _finished(self, result: JobResult) -> None:
+        await self._events.emit(
+            "job_finished",
+            result.job_id,
+            result.name,
+            status=result.status.value,
+            duration_ms=result.duration_ms,
+            attempts=result.attempts,
+            error=result.error,
+        )
 
     async def _attempt(self, job: Job, attempt: int, started: datetime, clock: float) -> JobResult:
         if self._pool is None:
             raise RuntimeError("the runner is not started")
         redact = Redactor(job.secrets.values())
+        events = JobEvents(self._events, job.id, job.label)
         async with self._pool.lease() as lease:
             session = await self._open_session(lease)
             state = JobState(
-                redact=redact, artifacts=ArtifactStore(self.config.artifacts_dir, job.id)
+                redact=redact,
+                artifacts=ArtifactStore(self.config.artifacts_dir, job.id),
+                events=events,
             )
             job_variables = {**job.variables, **job.secrets}
             recorders: list[WorkflowRecorder] = []
             interrupted: str | None = None
+            live_view = self._live_view(session, events)
             try:
+                await events(
+                    "job_started",
+                    attempt=attempt,
+                    workflows=[run.workflow.name for run in job.runs],
+                )
                 async with asyncio.timeout(self.config.job_timeout):
                     for run in job.runs:
                         recorder = WorkflowRecorder(run.workflow)
@@ -278,6 +311,8 @@ class Runner:
             except TimeoutError:
                 interrupted = f"job timed out after {self.config.job_timeout:g}s"
             finally:
+                if live_view is not None:
+                    await self._stop_live_view(live_view, session, events)
                 await self._close_session(session)
             if not lease.browser.is_connected():
                 lease.mark_unhealthy()
@@ -317,6 +352,41 @@ class Runner:
             extra={"nauto": {"job": job.id, "status": result.status.value, "attempt": attempt}},
         )
         return result
+
+    # ------------------------------------------------------------ live view
+    def _live_view(self, session: Session, events: JobEvents) -> asyncio.Task[None] | None:
+        interval = self.config.live_view_interval
+        if interval is None or not events.enabled:
+            return None
+        return asyncio.create_task(
+            self._frames(session, events, interval), name=f"nauto-frames-{events.job_id}"
+        )
+
+    async def _frames(self, session: Session, events: JobEvents, interval: float) -> None:
+        while True:
+            await asyncio.sleep(interval)
+            await self._send_frame(session, events)
+
+    async def _send_frame(self, session: Session, events: JobEvents) -> None:
+        try:
+            async with asyncio.timeout(_FRAME_TIMEOUT + 1):
+                frame = await session.capture_frame(
+                    quality=self.config.live_view_quality, timeout_ms=_FRAME_TIMEOUT * 1000
+                )
+        except Exception as exc:  # noqa: BLE001 - navigating or closing pages cannot be captured
+            logger.debug("live-view frame skipped: %s", describe_error(exc))
+            return
+        if frame:
+            await events("frame", frame=frame)
+
+    async def _stop_live_view(
+        self, task: asyncio.Task[None], session: Session, events: JobEvents
+    ) -> None:
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+        current = asyncio.current_task()
+        if current is None or not current.cancelling():
+            await self._send_frame(session, events)  # the page as the job left it
 
     async def _open_session(self, lease: Lease[Any]) -> Session:
         try:

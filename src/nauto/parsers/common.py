@@ -53,6 +53,10 @@ class Limits:
     """Total DSL loop iterations allowed while unrolling."""
     max_string_length: int = 100_000
     """Longest string the DSL may build at compile time."""
+    max_operations: int = 1_000_000
+    """Statements and expressions the DSL compiler may evaluate in total."""
+    max_call_depth: int = 32
+    """Deepest nesting of DSL function calls."""
 
 
 DEFAULT_LIMITS: Final = Limits()

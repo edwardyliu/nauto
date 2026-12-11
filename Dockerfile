@@ -34,6 +34,10 @@ RUN uv sync --frozen --no-dev --extra server --no-editable \
 
 COPY --from=ui /ui/dist /app/ui
 
+# Scripts created in the web UI live here (a named volume in compose.yaml inherits
+# this ownership); everything else in the image stays read-only for pwuser.
+RUN mkdir /scripts && chown pwuser:pwuser /scripts
+
 # HOME=/tmp lets browsers keep caches on the tmpfs of a read-only container.
 ENV PATH=/opt/venv/bin:$PATH \
     PYTHONUNBUFFERED=1 \

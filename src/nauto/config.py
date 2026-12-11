@@ -127,6 +127,13 @@ class RunnerConfig(BaseModel):
     screenshot_on_failure: bool = True
     """Capture a screenshot when a step fails."""
 
+    # --- live view
+    live_view_interval: Annotated[float, Field(ge=0.2, le=60)] | None = None
+    """Seconds between live-view frames (JPEG screenshots sent as ``frame`` events to the
+    runner's ``on_event`` handler); `None` disables live view."""
+    live_view_quality: Annotated[int, Field(ge=10, le=95)] = 50
+    """JPEG quality of live-view frames."""
+
     @field_validator("viewport", mode="before")
     @classmethod
     def _parse_viewport(cls, value: object) -> object:

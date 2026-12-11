@@ -20,6 +20,7 @@ nauto run examples/*.nauto examples/*.json -j 8 --junit report.xml
 - [Writing workflows](#writing-workflows): [script](#python-like-script-nauto) ·
   [JSON](#json) · [XML](#xml) · [CSV](#csv) · [variables](#variables-and-templates) ·
   [selectors](#selectors)
+- [The scripting language guide](docs/SCRIPTING.md) (separate page)
 - [Parallel and data-driven runs](#parallel-and-data-driven-runs)
 - [Using nauto as a library](#using-nauto-as-a-library)
 - [Using nauto as a framework (CLI)](#using-nauto-as-a-framework-cli)
@@ -51,6 +52,11 @@ nauto run examples/*.nauto examples/*.json -j 8 --junit report.xml
   limits. A network policy, enforced by an egress proxy, can block private networks and
   restrict hosts, including on redirects. Secrets are redacted from all output. See
   [Security](#security).
+- **Watch runs as they happen.** Run events stream step results, script logs and live
+  screenshots to your code (`on_event`). The job service's web UI uses them to show each
+  job's browser live, stream logs, and tell you when a task passed or failed.
+- **Scripts from the browser.** Write, validate, save and run scripts in the web UI, once
+  or once per data row in parallel.
 - **Library and framework separated.** `import nauto` has no framework overhead; the CLI
   and the service are thin layers on top.
 
@@ -142,8 +148,9 @@ in [`examples/`](examples), which the test suite runs, so they are known to work
 
 ### Python-like script (`.nauto`)
 
-Python syntax, compiled (never executed) into steps. Positional arguments follow each
-action's signature (`nauto actions <name>`), and keyword arguments set any field.
+Python syntax, interpreted by nauto (never executed by Python) to produce steps.
+Positional arguments follow each action's signature (`nauto actions <name>`), and keyword
+arguments set any field. The full guide is [docs/SCRIPTING.md](docs/SCRIPTING.md).
 
 <!-- example: examples/signup.nauto -->
 ```python
@@ -188,16 +195,22 @@ The language supports:
 | Construct | Example |
 |---|---|
 | Action calls (aliases included) | `right_click("#menu")`, `press("Enter")`, `press("#q", "Tab")` |
-| Header (optional, first statement) | `workflow("name", env="QA", description="...", variables={...})` |
-| Several workflows per file | `with workflow("login"):` blocks at the top level |
-| Compile-time constants | `BASE = "https://example.com"`, `n += 1` |
-| Loops (unrolled) | `for i in range(3):`, `for user, pw in [("a", "1"), ("b", "2")]:` |
-| Expressions | literals, lists, tuples, dicts, `+ - *` on numbers, `+` on strings, f-strings |
+| Step options | `click("#x", optional=True, retries=2, timeout=5, label="buy")` |
+| Header (optional) | `workflow("name", env="QA", description="...", variables={...})` |
+| Several workflows per file | `with workflow("login"):` blocks, also generated in loops |
+| Variables and data | numbers, strings, lists, tuples, dicts; `x += 1`; `a, *rest = items` |
+| Control flow | `if`/`elif`/`else`, `for`, `while`, `break`, `continue`, `assert` |
+| Functions | `def login(user, password="${password}", *, remember=False):` with `return` |
+| Expressions | f-strings with format specs, comprehensions, slicing, `in`, `x if c else y` |
+| Built-ins and methods | `len`, `range`, `enumerate`, `zip`, `sorted`, `min`, `max`, ...; `str.split()`, `list.append()`, `dict.get()`, ... |
+| Logging | `log("text", level="warning")`, `warn(...)`, `print(a, b, sep=", ")` |
 
-Everything else is rejected with a line, a column and a hint: imports, attribute access,
-function and class definitions, `if`/`while`/`try`, comprehensions and so on. Use
-`optional=True` instead of conditionals. Inside an f-string, write runtime placeholders
-with doubled braces: `f"{prefix}-${{user}}"`.
+The script runs before any browser starts, so actions return nothing: use `${name}`
+templates for values that only exist at run time, and waits, `optional=True` and
+`retries` for page-dependent behaviour. Imports, classes, `try`/`except`, lambdas and
+attribute access (other than string, list and dict methods) are rejected with a line, a
+column and a hint. Inside an f-string, write runtime placeholders with doubled braces:
+`f"{prefix}-${{user}}"`.
 
 ### JSON
 
@@ -434,6 +447,33 @@ report = nauto.run([job], config=config, fail_fast=True)
 print(report.model_dump_json(indent=2))                  # JSON-serialisable results
 ```
 
+Follow a run as it happens with `on_event` (`nauto.run` or `nauto.Runner`). Handlers may
+be plain functions or coroutines; a failing handler is logged and never affects the run:
+
+```python
+from pathlib import Path
+
+import nauto
+
+
+def show(event: nauto.RunEvent) -> None:
+    if event.kind == "step_finished":
+        print(event.job, event.data["step"], event.data["action"], event.data["status"])
+    elif event.kind == "log":
+        print(event.job, event.data["level"], event.data["message"])
+    elif event.kind == "frame" and event.frame:
+        Path(f"live-{event.job}.jpg").write_bytes(event.frame)  # newest screenshot
+
+
+config = nauto.RunnerConfig(live_view_interval=1.0)  # live view: off by default
+report = nauto.run(nauto.load("examples/signup.nauto"), config=config, on_event=show)
+```
+
+Event kinds: `job_started`, `workflow_started`, `step_started`, `step_finished`, `log`,
+`artifact`, `job_finished` and `frame` (a JPEG of the page every `live_view_interval`
+seconds, plus one when the job ends). Their fields are listed in `nauto.events`, and
+`event.to_dict()` gives a JSON-serialisable form with secrets already redacted.
+
 `RunnerConfig.from_env()` reads the same `NAUTO_*` variables as the CLI. The engine
 talks to browsers through small protocols (`nauto.engine.Backend`, `Session`,
 `PageDriver`), so tests can substitute fakes and other drivers can be added.
@@ -529,7 +569,7 @@ a trailing `?` marks an optional leading parameter (`press("Enter")` or
 
 Aliases: `navigate` → `goto`, `refresh` → `reload`, `right_click` and `context_click` →
 `click(button="right")`, `pause` → `sleep`, `wait_for_selector` → `wait_for`,
-`select_option` → `select`, `print` and `echo` → `log`.
+`select_option` → `select`, `print` and `echo` → `log`, `warn` → `log(level="warning")`.
 
 Waits: `sleep` pauses for a fixed time. `wait_for` waits for an element state
 (`attached`, `detached`, `visible`, `hidden`). `wait_for_url` waits for a URL pattern.
@@ -566,6 +606,8 @@ actions and `assert_*` steps also wait automatically, up to their timeout.
 | `block_resources` | `NAUTO_BLOCK_RESOURCES` | none | Resource types to skip loading for speed: image, media, font, stylesheet. |
 | `artifacts_dir` | `NAUTO_ARTIFACTS_DIR` | none | Where snapshots and screenshots are written; none keeps them in memory (the CLI defaults to `./nauto-artifacts`). |
 | `screenshot_on_failure` | `NAUTO_SCREENSHOT_ON_FAILURE` | `true` | Capture a screenshot when a step fails. |
+| `live_view_interval` | `NAUTO_LIVE_VIEW_INTERVAL` | none | Seconds between live-view frames (JPEG screenshots sent as `frame` run events); none disables live view. |
+| `live_view_quality` | `NAUTO_LIVE_VIEW_QUALITY` | `50` | JPEG quality of live-view frames (10–95). |
 
 Network policy (`RunnerConfig(network=NetworkPolicy(...))`):
 
@@ -586,6 +628,7 @@ logs carry `job`, `workflow`, `step`, `action`, `status` and `duration_ms` field
 | `redis_url` | `NAUTO_REDIS_URL` | `redis://127.0.0.1:6379/0` | Redis connection URL (may contain a password). |
 | `queue` | `NAUTO_QUEUE` | `nauto` | Redis queue name shared by the API and workers. |
 | `catalog_dir` | `NAUTO_CATALOG_DIR` | bundled | Workflow catalog directory; defaults to the bundled catalog. |
+| `scripts_dir` | `NAUTO_SCRIPTS_DIR` | none | Writable directory for scripts created in the web UI; unset makes the service read-only (no script editing, no unsaved-script runs). |
 | `ui_dir` | `NAUTO_UI_DIR` | none | Built web UI (`client/dist`) to serve at `/`; omit to serve the API only. |
 | `internal_envs` | `NAUTO_INTERNAL_ENVS` | `DELTA` | Catalog envs used by the service itself and hidden from `/api/keys`. |
 | `trusted_hosts` | `NAUTO_TRUSTED_HOSTS` | `localhost,127.0.0.1,::1` | Accepted `Host` header values (DNS-rebinding protection). |
@@ -593,7 +636,8 @@ logs carry `job`, `workflow`, `step`, `action`, `status` and `duration_ms` field
 | `max_rows` | `NAUTO_MAX_ROWS` | `500` | Most rows one request may contain. |
 | `max_request_bytes` | `NAUTO_MAX_REQUEST_BYTES` | `1048576` | Largest accepted request body. |
 | `task_timeout` | `NAUTO_TASK_TIMEOUT` | `3600` | Seconds a queued task may run before the worker stops it. |
-| `result_ttl` | `NAUTO_RESULT_TTL` | `86400` | Seconds task results are kept in Redis. |
+| `result_ttl` | `NAUTO_RESULT_TTL` | `86400` | Seconds task results (and their logs) are kept in Redis. |
+| `frame_ttl` | `NAUTO_FRAME_TTL` | `3600` | Seconds the latest live-view frame of each job is kept in Redis. |
 | `smtp.host` | `NAUTO_SMTP_HOST` | none | SMTP server; unset disables email. |
 | `smtp.port` | `NAUTO_SMTP_PORT` | `587` | SMTP port. |
 | `smtp.username` / `smtp.password` | `NAUTO_SMTP_USERNAME` / `NAUTO_SMTP_PASSWORD` | none | Login, if the server requires authentication. |
@@ -605,18 +649,36 @@ Workers also read every runner setting above.
 
 ## The job service
 
-The service keeps nauto 1's API and web UI. Users build a table of user IDs, order IDs
-and catalog workflows in the browser, queue it, and receive an emailed CSV/HTML report.
-Each user's rows run as one isolated session (a `SWAP USER` login followed by their
-workflows), and users run in parallel.
+The service puts nauto behind a web UI and an HTTP API; Redis-backed workers do the
+browsing. The web UI has three tabs:
+
+- **Run**: nauto 1's table of user IDs, order IDs and catalog workflows. Queue it, and
+  optionally receive an emailed CSV/HTML report. Each user's rows run as one isolated
+  session (a `SWAP USER` login followed by their workflows), and users run in parallel.
+- **Scripts**: write, validate and save scripts in any format (Python-like by default, see
+  [docs/SCRIPTING.md](docs/SCRIPTING.md)), with line numbers, problems reported as you
+  type, and an action reference. Run a script once, or once per data row in parallel,
+  with variables, saved or not. Catalog scripts are read-only; **Duplicate** one to edit it.
+- **Tasks**: every task with its status (`queued`, `running`, `passed`, `failed` or
+  `error`) and progress, and which worker is running what. Open a task to see:
+  - its jobs and their current step;
+  - the **live view**: the selected job's browser, refreshed every second;
+  - the **log**: step results, the script's `log()` messages, and worker messages,
+    filterable by job and level;
+  - the results, downloadable as CSV.
+
+When a task finishes, the UI says so, with a link to the task (and, if you allow it, a
+desktop notification). The browser tab's title counts running tasks.
 
 ```mermaid
 flowchart LR
-    UI["Web UI / API client"] -->|"POST /api/job"| API["nauto serve<br/>(Flask + waitress)"]
-    API -->|"JSON task"| R[("Redis")]
+    UI["Web UI / API client"] -->|"POST /api/run, /api/job"| API["nauto serve<br/>(Flask + waitress)"]
+    API -->|"JSON task"| R[("Redis: queue<br/>+ task store")]
     R --> W1["nauto worker"] & W2["nauto worker"]
     W1 & W2 -->|"Runner + pods"| B["browsers"]
-    W1 & W2 -->|"report"| M["SMTP"]
+    W1 & W2 -->|"progress, logs,<br/>live frames"| R
+    API -->|"GET /api/tasks/..."| R
+    W1 & W2 -->|"report (optional)"| M["SMTP"]
 ```
 
 **Run it with Docker Compose:**
@@ -631,8 +693,10 @@ The UI is at <http://127.0.0.1:5000>; the port is published on loopback only.
 
 The stack runs:
 - **Redis**, password-protected, on an internal network the host cannot reach;
-- **the API**, which also serves the UI, with a health check;
-- **workers**: non-root, read-only filesystem, no capabilities, `init` as PID 1.
+- **the API**, which also serves the UI, with a health check. It stores scripts saved in
+  the UI in the `scripts` volume;
+- **workers**: non-root, read-only filesystem, no capabilities, `init` as PID 1, with the
+  `scripts` volume mounted read-only.
 
 Pages opened by workers cannot reach private networks unless you set
 `NAUTO_BLOCK_PRIVATE_NETWORKS=false` in `.env` (for example, to test an internal staging
@@ -642,6 +706,11 @@ site). For a relay without TLS, set `NAUTO_SMTP_STARTTLS=false`. Logs are JSON a
 This setup was verified end to end with Docker Desktop 29.10:
 - **tasks:** submitted from the UI and the API, queued in Redis and run by two workers in
   parallel, with reports delivered to an SMTP sink;
+- **scripts:** created, checked, saved and run from the UI, once and once per data row;
+- **monitoring:** live frames refreshed every second during runs, logs by job and level,
+  failures shown with their errors and final screenshot, and completion notifications;
+- **dead workers:** a worker container killed mid-task was reported as `error` after 60
+  seconds;
 - **network policy:** attempts to reach Redis, the cloud metadata address and `file://`
   were refused, while public HTTPS went through the egress proxy;
 - **teardown:** `docker compose down` completes cleanly.
@@ -652,32 +721,77 @@ This setup was verified end to end with Docker Desktop 29.10:
 pip install ".[server]"                         # from a clone
 redis-server &                                  # or any Redis 6+
 (cd client && npm ci && npm run build)          # optional web UI
+export NAUTO_SCRIPTS_DIR=./scripts              # optional: allow scripts from the UI
 NAUTO_UI_DIR=client/dist nauto serve            # http://127.0.0.1:5000
 nauto worker                                    # one or more, anywhere that reaches Redis
 ```
+
+**Task status.** A task is `passed` when every workflow it ran passed and `failed` when
+at least one failed (the log and results say which, and why). It is `error` when it could
+not finish:
+- its script or catalog entry was invalid;
+- it exceeded `NAUTO_TASK_TIMEOUT`;
+- its worker died. A running task's worker sends a heartbeat every 5 seconds, so a killed
+  container or crashed host is reported after 60 seconds of silence.
+
+Records, job states and logs (the newest 5,000 events per task) are kept for
+`NAUTO_RESULT_TTL` (24 hours).
+
+**Live view.** Workers capture a JPEG of each running job's page every
+`NAUTO_LIVE_VIEW_INTERVAL` seconds (1 by default for the service; `none` turns it off).
+Only the newest frame of each job is kept, for `NAUTO_FRAME_TTL` (1 hour). Frames are
+typically 20 to 60 kB. Capturing never changes the page: no styles are injected and no
+animations are skipped. Frames show whatever the page shows, so treat them like
+screenshots.
 
 **API:**
 
 | Endpoint | Description |
 |---|---|
-| `GET /api/keys` | Catalog workflows users may request: `[{"env": "TEST", "name": "TEST LUT"}, ...]` |
-| `POST /api/job` | Body `{"receipt": "ops@example.com", "data": [{"usrId", "env", "name", "lut"}]}`. Returns `202 {"status": "success", "data": {"job_id": "..."}}` |
+| `POST /api/run` | Run a catalog workflow, `{"workflow": {"env": "...", "name": "..."}}`, or a script, `{"script": {"source": "...", "format": "dsl", "name": "..."}}` (needs `NAUTO_SCRIPTS_DIR`). Optional: `variables` (an object or `name=value` lines), `rows` (one parallel job per row) and `receipt`. Returns `202` with `{"data": {"task_id": "..."}}` |
+| `POST /api/job` | Body `{"receipt": "ops@example.com", "data": [{"usrId", "env", "name", "lut"}]}`; `receipt` is optional. Returns `202` with `{"data": {"job_id": "..."}}` |
 | `POST /api/scan` | Rows with `orderId` are looked up; rows without need `usrId` and `name` |
-| `GET /api/job/<id>` | `{"job_status": "queued"\|"started"\|"finished"\|"failed", "job_result": {...}}` |
+| `GET /api/tasks` | Newest tasks first (`?limit=`, up to 200): `id`, `kind`, `title`, `status`, `created`, `started`, `finished`, `jobs_total`, `jobs_done`, `jobs_passed`, `jobs_failed`, `error` |
+| `GET /api/tasks/<id>` | One task, with `jobs` (status, current step, progress, error) and, once done, `result` rows |
+| `GET /api/tasks/<id>/events` | Step results and log lines after `?after=<cursor>`, with the `next` cursor |
+| `GET /api/tasks/<id>/frames/<job id>` | A job's latest live-view screenshot (`image/jpeg`); `404` if none |
+| `GET /api/workers` | Running workers: `name`, `hostname`, `pid`, `state` and, while busy, `task_id` |
+| `GET /api/scripts` | Catalog and library scripts with their workflows (and problems, for broken library scripts) |
+| `GET /api/scripts/<id>` | One script, with its `source` |
+| `POST /api/scripts/validate` | `{"source", "format", "name"}`: the workflows it defines, or `400` with `message`, `line` and `column` |
+| `PUT /api/scripts/<id>` | Create (`201`) or replace (`200`) a library script: `{"source", "format"}` |
+| `DELETE /api/scripts/<id>` | Delete a library script |
+| `GET /api/actions` | Actions, aliases, built-in functions and methods (the editor's reference) |
+| `GET /api/keys` | Catalog workflows users may request: `[{"env": "TEST", "name": "TEST LUT"}, ...]` |
+| `GET /api/config` | What this service allows: `editable`, `email`, `formats`, `max_rows` |
+| `GET /api/job/<id>` | RQ's view of a task: `{"job_status": ..., "job_result": {...}}` (kept for nauto 1 clients) |
 | `GET /api/health` | `200 {"status": "ok"}`, or `503` when Redis is unreachable |
 
 `lut` ("Dictionary" in the UI) adds variables: a JSON object or text such as
 `url=https://example.com; ref=42`. Errors are `{"status": "error", "message": "..."}`
-with status 400 (validation), 404, 413 (too large), 415 (not JSON) or 503 (queue
-unavailable).
+with status 400 (validation), 403 (script editing disabled), 404, 409 (workflow name
+already taken), 413 (too large), 415 (not JSON) or 503 (queue unavailable).
 
 ```bash
+curl -s -X POST http://127.0.0.1:5000/api/run -H 'Content-Type: application/json' \
+  -d '{"workflow": {"env": "TEST", "name": "TEST LUT"}, "rows": [{"usrId": "ann"}, {"usrId": "bob"}]}'
+curl -s http://127.0.0.1:5000/api/tasks/<task id>           # status, jobs, results
 curl -s -X POST http://127.0.0.1:5000/api/job -H 'Content-Type: application/json' \
-  -d '{"receipt": "ops@example.com", "data": [{"usrId": "ann", "env": "TEST", "name": "TEST LUT", "lut": ""}]}'
+  -d '{"data": [{"usrId": "ann", "env": "TEST", "name": "TEST LUT", "lut": ""}]}'
 ```
 
-**Catalog.** Workflows are loaded from `NAUTO_CATALOG_DIR` (any format; each needs an
-`env`). Changes are picked up without a restart: workers read the catalog for every task,
+**Scripts and the catalog.** Workflows come from two places:
+- **The operator catalog**, `NAUTO_CATALOG_DIR` (the bundled catalog by default). It is
+  read-only, in any format, and each workflow needs an `env`.
+- **The script library**, `NAUTO_SCRIPTS_DIR`: scripts saved from the UI, one file each.
+  Workflows without an `env` get `CUSTOM`, and the service's internal envs are reserved.
+  Workflow names must be unique across both places. A library script that is broken or
+  reuses a name is listed in the UI with its problem and left out of the catalog.
+
+Without `NAUTO_SCRIPTS_DIR` the service is read-only: nothing can be edited, and only
+catalog workflows can be run.
+
+Changes are picked up without a restart: workers read the catalog for every task,
 and the API reloads it within seconds of a file changing. It keeps the previous catalog
 if a changed file is invalid, and logs the error. Mount your own directory, for example
 `./catalog:/catalog:ro` with `NAUTO_CATALOG_DIR=/catalog`. The bundled catalog in
@@ -691,7 +805,8 @@ holds the service's internal workflows (`SWAP USER`, `FIND ORDER`, `GET ORDER BY
 - **Workflow documents never execute code.** The script language is interpreted from its
   syntax tree with an allow-list; nothing reaches `eval`, `exec` or `compile`. XML is
   parsed with DTDs, entities and external references forbidden. JSON rejects duplicate
-  keys and `NaN`. Every format has size, depth, step and loop limits.
+  keys and `NaN`. Every format has size, depth, step and loop limits; scripts also have
+  operation, recursion and value-size limits ([details](docs/SCRIPTING.md#15-security)).
 - **Network policy.** `file:`, `chrome:` and `javascript:` URLs are never opened. With
   host filtering or private-network blocking on, every browser connection passes a local
   egress proxy. It checks each redirect hop, connects only to an address it has validated,
@@ -706,6 +821,16 @@ holds the service's internal workflows (`SWAP USER`, `FIND ORDER`, `GET ORDER BY
   formula-safe CSV reports, an optional recipient allow-list, a production WSGI server.
   **The service has no user accounts.** Keep it on loopback or behind an authenticating
   reverse proxy, and set `NAUTO_ALLOWED_RECIPIENT_DOMAINS`.
+- **Scripts from the UI.** Anyone who can reach the API can create and run scripts:
+  that is the feature. Scripts cannot run code on the server, but they drive browsers from
+  your network. Keep the network policy on, and set `NAUTO_SCRIPTS_DIR` only where the
+  service's users may run their own automation (unset, the service is read-only). Script
+  ids are restricted to `[a-z0-9_-]`, files are written atomically, and workers mount the
+  library read-only.
+- **Live view frames** are screenshots of the pages being automated, kept in Redis for
+  `NAUTO_FRAME_TTL`. Like failure screenshots, they show whatever the page shows,
+  including text typed into visible fields. Turn them off with
+  `NAUTO_LIVE_VIEW_INTERVAL=none` if pages show data viewers should not see.
 
 The full threat model is in [docs/DESIGN.md](docs/DESIGN.md#6-security-model).
 
@@ -758,6 +883,9 @@ in-process controls cannot contain a fully compromised browser.
 | `host '...' is a private or local network address (blocked)` / `resolves to a private or local network address` | Expected when `block_private_networks` is on (the service default; `NAUTO_BLOCK_PRIVATE_NETWORKS=false` in `.env` turns it off for compose) |
 | `host '...' could not be resolved (private-network blocking fails closed)` | DNS inside the container did not answer for that name, so the host is refused rather than guessed. Check the resolver: some host DNS filters drop names, which `docker run --dns 1.1.1.1 ...` or a fixed `dns:` entry in compose works around |
 | Service answers 400 for every request | The `Host` header is not trusted: set `NAUTO_TRUSTED_HOSTS` to the name you use |
+| A task stays `queued` | No worker is running for that queue: the Tasks tab warns about this. Start `nauto worker` (same `NAUTO_REDIS_URL` and `NAUTO_QUEUE`) |
+| A task ends in `error: the worker stopped responding` | The worker process died mid-task (out of memory, container killed): check the worker's logs, `mem_limit` and `shm_size` |
+| The Scripts tab is read-only | Set `NAUTO_SCRIPTS_DIR` to a directory writable by the API (and readable by workers) |
 | `nauto worker` on Windows | Runs RQ's in-process worker with timer-based timeouts (no `fork`); prefer Linux or Docker for production |
 | Typed text is lower-case although `Shift` is held | `type()` sends characters, not key presses; use `press("Shift+KeyA")` or type the capital letter |
 | Failure screenshots and snapshots | In `./nauto-artifacts/<job id>/` for the CLI (`--artifacts DIR`), or `JobResult.artifacts` in code |

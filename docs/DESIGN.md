@@ -41,7 +41,7 @@ flowchart LR
         P["parsers<br/>dsl · json · xml · csv · legacy"]
         IR["IR<br/>Workflow + 40 typed steps"]
         J["Job / WorkflowRun<br/>variables, secrets"]
-        R["Runner<br/>scheduler"]
+        R["Runner<br/>scheduler · run events · live view"]
         X["Executor<br/>templates · policy · retries · timeouts"]
         POOL["BrowserPool<br/>pods · capacity · recycling"]
         PB["PlaywrightBackend<br/>contexts · driver"]
@@ -52,8 +52,8 @@ flowchart LR
     subgraph framework["Framework layers"]
         CLI["nauto CLI<br/>run · validate · compile · actions"]
         API["nauto.server<br/>Flask API + web UI"]
-        Q[("Redis<br/>queue (JSON)")]
-        W["nauto worker<br/>RQ"]
+        Q[("Redis<br/>queue (JSON) + task store")]
+        W["nauto worker<br/>RQ + TaskPublisher"]
     end
 
     B["Chromium / Firefox / WebKit"]
@@ -66,6 +66,8 @@ flowchart LR
     CLI --> P
     CLI --> R
     API --> Q --> W --> R
+    R -. "on_event: steps, logs, frames" .-> W
+    W -. "progress" .-> Q -. "GET /api/tasks/..." .-> API
 ```
 
 ### Layers and dependency rule
@@ -95,6 +97,7 @@ optional extra (`pip install 'nauto[server]'`).
 | `parsers/legacy.py` | v1 journal importer (explicit command table) |
 | `parsers/data.py` | Data rows for data-driven runs |
 | `jobs.py` | `Job`, `WorkflowRun`, `Job.matrix` |
+| `events.py` | `RunEvent`, `EventEmitter`: the live feed of a run (`Runner(on_event=...)`) |
 | `engine/runner.py` | Worker coroutines, job attempts, retries, timeouts, fail-fast |
 | `engine/pool.py` | Pods: lazy launch, capacity, recycling, crash retirement, shutdown |
 | `engine/executor.py` | Step lifecycle and result recording |
@@ -105,7 +108,70 @@ optional extra (`pip install 'nauto[server]'`).
 | `results.py` | Result models (JSON-serialisable) |
 | `config.py` | `RunnerConfig`, `NetworkPolicy`, `NAUTO_*` loading |
 | `cli.py`, `log.py` | CLI and structured logging |
-| `server/` | Settings, catalog, request validation, planning, tasks, report/email, Flask app |
+| `server/` | Settings, catalog and script library, request validation, planning, tasks, task store and publisher (`store.py`), report/email, Flask app |
+
+
+### The job service
+
+```mermaid
+sequenceDiagram
+    participant U as Web UI
+    participant A as API (Flask)
+    participant R as Redis
+    participant W as Worker (RQ)
+    participant P as TaskPublisher thread
+    U->>A: POST /api/run (or /api/job, /api/scan)
+    A->>A: validate, plan (fail fast on bad input)
+    A->>R: task record "queued" + RQ job (JSON)
+    W->>R: take job
+    W->>W: validate payload again, load catalog, plan
+    W->>P: start: record "running", list jobs "queued"
+    loop while the runner runs
+        W-->>P: RunEvent (on_event: enqueue only)
+        P->>R: job states, capped event stream, latest frame per job, heartbeat
+    end
+    W->>P: finish: passed / failed / error + result rows
+    P->>R: final record (expires after result_ttl)
+    loop every 1-2 s while the task is open
+        U->>A: GET /api/tasks/{id}, …/events?after={cursor}, …/frames/{job}
+        A->>R: read (and reconcile dead workers)
+    end
+```
+
+- **Task store** (`server/store.py`). Per task, under `nauto:<queue>:`, Redis holds:
+  - a hash with the record: status, counts, times, title and the result rows (never the
+    request payload or its email address);
+  - a hash of job states: status, current step, progress, error;
+  - a stream of events, capped at 5,000;
+  - the newest JPEG of each job, with its own TTL.
+
+  A sorted set lists the newest 1,000 tasks. Everything expires.
+- **Publisher.** The runner's `on_event` handler only enqueues. A background thread
+  batches events into pipelined Redis writes and keeps only the newest frame of each job.
+  It also refreshes a heartbeat every 5 seconds, even while nothing happens. A slow or
+  unavailable Redis therefore never stalls browser work, and its errors are logged, not
+  raised.
+- **Task-level log.** While a task runs, a logging handler copies the worker's warnings
+  (retries, crashes, email failures) into the task's event stream. Start and finish notes
+  are added there whatever the log level.
+- **Reconciliation.** The API checks active tasks against RQ and the heartbeat. A task
+  whose RQ job failed, was stopped or vanished, or whose heartbeat is more than 60 seconds
+  old, is closed as `error`, and so are its unfinished jobs. A worker that dies mid-task
+  is therefore reported within a minute. RQ's own cleanup can take much longer.
+- **Script library** (`server/catalog.py`). The catalog combines two sources:
+  - The operator catalog, loaded strictly: a broken file is an error.
+  - The library in `NAUTO_SCRIPTS_DIR`, one file per script, with ids restricted to
+    `[a-z0-9_-]{1,64}` and atomic writes. Broken or conflicting library scripts are
+    reported and skipped. Library workflows default to env `CUSTOM` and cannot use
+    internal envs.
+
+  The API writes the library and reloads the catalog at once. Workers mount it
+  read-only and load it per task.
+- **Web UI** (`client/`). React with MUI. It polls instead of keeping SSE or WebSocket
+  connections, because waitress serves one request per thread: the task list every 2 s
+  (10 s when idle), an open task and its events every second (with a cursor), and the
+  selected job's frame as an `<img>` refreshed every second. A task seen as active that
+  becomes terminal triggers a notification.
 
 ## 3. Input pipeline
 
@@ -114,7 +180,7 @@ flowchart TD
     F["file or string"] --> L{"size ≤ max_bytes?<br/>UTF-8?"}
     L -- no --> E1["ParseError"]
     L -- yes --> D{"format"}
-    D -- dsl --> A1["ast.parse (parse only)"] --> A2["allow-listed interpreter<br/>constants · loops unrolled · f-strings"]
+    D -- dsl --> A1["ast.parse (parse only)"] --> A2["allow-listed interpreter<br/>functions · control flow · loops unrolled"]
     D -- json --> J1["json.loads<br/>no duplicates · no NaN · depth limit"] --> J2{"has 'commands'?"}
     J2 -- yes --> LG["legacy importer"]
     J2 -- no --> J3["workflow objects"]
@@ -143,14 +209,14 @@ prints it, and a test asserts that every action is documented and handled.
 The IR is deliberately **linear**: no branches or runtime loops. Steps that may fail
 (cookie banners, optional pop-ups) are marked `optional`. This keeps workflows
 declarative across all four formats, makes them statically analysable (step counts,
-templated fields) and keeps execution deterministic. Compile-time loops in the DSL are
-unrolled into plain steps.
+templated fields) and keeps execution deterministic. The DSL's functions, conditions and
+loops run at compile time and leave plain steps behind.
 
 ### Formats
 
 | Format | Shape | Notes |
 |---|---|---|
-| DSL | Python syntax: action calls, constants, `for` loops, f-strings, `with workflow(...)` blocks | Compiled, never executed (below) |
+| DSL | Python syntax: action calls, variables, functions, `if`/`for`/`while`, comprehensions, f-strings, `with workflow(...)` blocks | Interpreted, never executed by Python (below; guide in [SCRIPTING.md](SCRIPTING.md)) |
 | JSON | `{"name", "steps": [{"action": ..., field: ...}]}`, a list, or `{"workflows": [...]}` | Canonical IR serialisation; `nauto compile` prints it |
 | XML | `<workflow>` with one element per step; attributes are fields; text fills the action's body field | `<variables><var name="x">v</var></variables>` |
 | CSV | One step per row; `target`/`value` bind the first two positional parameters; `options` takes `k=v;k=v`; any field can be a column; `workflow` column groups rows; `var` rows declare defaults | Cells are trimmed; `#` rows are comments |
@@ -162,28 +228,41 @@ leading parameter (`press("Enter")` vs `press("#q", "Enter")`).
 
 ### The scripting language (DSL)
 
-The DSL is Python syntax compiled by an **interpreter over the syntax tree**:
+The DSL is Python syntax run by **nauto's own interpreter over the syntax tree**
+(`parsers/dsl.py`); the user guide is [SCRIPTING.md](SCRIPTING.md).
 
-1. `ast.parse` builds a tree. It never executes code. Syntax warnings are silenced,
+1. `ast.parse` builds a tree. It never executes code. Syntax warnings are silenced, and
    `SyntaxError`, `RecursionError` and `MemoryError` become `ParseError`.
-2. The compiler walks the tree and handles only allow-listed nodes: action calls as
-   statements, `workflow(...)` headers or `with workflow(...)` blocks, assignments to plain
-   names, `+=`, `for` over `range(...)`/lists/tuples (with tuple unpacking), literals,
-   `+ - *` on numbers, `+` on strings and lists, unary minus and simple f-strings.
-3. Names resolve only against the compiler's own symbol table. There is no access to
-   builtins, attributes, subscripts, imports, functions, classes, lambdas,
-   comprehensions, `if`/`while`/`try`, walrus or starred expressions; each produces a
-   `ParseError` with a line, a column and a hint.
-4. Loops are unrolled at compile time. Limits cap source size, total steps, loop
-   iterations, string length, numeric magnitude and nesting depth, so hostile input
-   cannot exhaust CPU or memory.
+2. The interpreter evaluates allow-listed nodes only:
+   - assignments of every form, and `if`/`for`/`while` with `else`, `break`, `continue`;
+   - `def` with defaults and keyword-only parameters, `return`, closures and recursion;
+   - comprehensions, f-strings with checked format specs, slicing, and the arithmetic,
+     comparison and boolean operators;
+   - `assert` (checked at compile time);
+   - a fixed table of built-ins, and explicit tables of string, list and dict methods.
 
-Because nothing from the script is ever handed to `eval`, `exec` or `compile`, there is no
+   Values are limited to `None`, booleans, numbers, strings, lists, tuples, dicts and the
+   script's own functions.
+3. Action calls *record* steps instead of returning values: a call is only allowed as a
+   statement, and the step is bound and validated at once. Functions are expanded where
+   they are called, so they act as macros.
+4. Names resolve against the interpreter's scopes (module, function and comprehension,
+   with Python's local-name rule) and a built-ins table. Attribute access is rejected
+   except allow-listed method calls; dunder names, imports, classes, `try`, `lambda`,
+   generators, `global` and the rest produce a `ParseError` with a line, a column and a
+   hint.
+5. Budgets bound the work: total operations (statements and expressions), loop
+   iterations, call depth, nesting depth, string length, collection size and numeric
+   magnitude, as well as source size, steps and workflows. Hostile input cannot exhaust
+   CPU or memory.
+
+Nothing from the script is ever handed to `eval`, `exec` or `compile`, so there is no
 sandbox to escape. This is safer than a "restricted `exec`", which historically has been
-escapable.
+escapable. Python-level objects never reach the script: it only ever sees plain values
+and its own functions.
 
-`${name}` placeholders are runtime templates and are left untouched by the compiler (in
-an f-string, double the braces: `f"...${{name}}"`).
+`${name}` placeholders are runtime templates and are left untouched by the interpreter (in
+an f-string, double the braces: `f"...${{name}}"`, or use `var("name")`).
 
 ### Templates
 
@@ -244,6 +323,29 @@ sequenceDiagram
 - **Selectors.** Playwright selectors (CSS by default, `xpath=`, `text=`, `role=` ...).
   Bare XPath (`//`, `/`, `(`, `..`) is detected. Actions use the first match, as Selenium
   did.
+
+### Run events and live view
+
+`Runner(on_event=handler)` delivers `RunEvent`s as a run progresses: `job_started`,
+`workflow_started`, `step_started`, `step_finished`, `log` (from log steps, with their
+level), `artifact`, `job_finished` and `frame`.
+
+- Events are emitted by the runner and executor at the points shown in the step
+  lifecycle above. Their data is already redacted, and `to_dict()` is JSON-ready, with
+  the identifying keys always winning over event data.
+- Handlers may be functions or coroutines. `EventEmitter` logs and swallows handler
+  errors, so observers can never fail a run.
+- Log steps are also written to the `nauto.script` logger at their level.
+- **Live view.** With `live_view_interval` set and a handler present, each job gets a
+  frame task. It sends `session.capture_frame()` (a JPEG, quality `live_view_quality`)
+  every interval, and one final frame before the context closes, unless the job is being
+  cancelled.
+- Capture failures (for example mid-navigation) are skipped silently.
+- Frames use `caret="initial"` and `animations="allow"`, so capturing never restyles the
+  page or fast-forwards animations. An integration test watches a page with a
+  `MutationObserver` while frames are taken.
+- Live view is off by default for library use. The service turns it on (1 s) because its
+  UI shows it.
 
 ## 5. Concurrency, pods and scaling
 
@@ -337,6 +439,7 @@ launches on every run.
 | Untrusted workflow documents | DSL with `__import__`, XML bombs, huge JSON, CSV formulas | No-exec DSL compiler, defusedxml, size/depth/step limits, strict schemas |
 | Hostile web content | Pages redirecting to `169.254.169.254`, renderer exploits, tracking via WebRTC | Network policy + egress proxy, Chromium sandbox, isolated contexts, no downloads/permissions |
 | Untrusted service users | SSRF via `${url}`, email spam/injection, request floods | Input validation, private networks blocked by default, recipient allow-list, size limits |
+| Script authors (web UI) | Scripts that try to escape the interpreter, exhaust it, overwrite files or shadow catalog workflows | Interpreter allow-lists and budgets, script ids `[a-z0-9_-]`, atomic writes, name-conflict checks, read-only mounts for workers, `NAUTO_SCRIPTS_DIR` unset means read-only |
 | Compromised queue | Malicious payloads in Redis | JSON serialisation (no pickle), worker-side re-validation |
 | Secret leakage | Passwords typed into forms, env vars | Redaction, `--secret` from env, scrubbed browser environment, `SecretStr` settings |
 
@@ -398,6 +501,16 @@ resolved path verified to stay inside. v1 wrote `<page title>.html`, a path trav
 - SMTP uses TLS by default.
 - Served by waitress; there is no debug mode (v1 ran Flask with `debug=True`, which allows
   remote code execution through the Werkzeug debugger).
+- Script editing exists only when `NAUTO_SCRIPTS_DIR` is set. The API validates a script
+  before writing it, and the worker re-checks that unsaved scripts are allowed (defence in
+  depth). Scripts are interpreted, so they cannot run code on the server; they can only
+  make workers browse, under the network policy.
+- Task records hold titles, counts, job names and result rows. Request payloads and
+  report email addresses are not stored.
+- Live-view frames are screenshots, with the same exposure as failure screenshots. They
+  expire after `frame_ttl`, and `NAUTO_LIVE_VIEW_INTERVAL=none` turns them off.
+- The UI's `index.html` is served `no-cache` and its content-hashed assets as immutable,
+  so deployments take effect on the next page load.
 - The service has **no user authentication**. Bind it to loopback (the default) or put it
   behind an authenticating reverse proxy.
 
@@ -432,6 +545,11 @@ resolved path verified to stay inside. v1 wrote `<page title>.html`, a path trav
 - With private networks blocked, pages could not reach Redis, the metadata address or
   `file://`, but could reach public HTTPS sites through the egress proxy.
 - `docker compose down` completes cleanly in about 5 s.
+- From the web UI: a script was created, checked as it was typed (a typo was reported on
+  its line), saved, and run with two data rows. Both jobs' live views refreshed every
+  second, with step progress, logs by level, results and a completion notification.
+- Three parallel jobs of a two-workflow script ran in 5.9 s. Live frames were 20 to 24 kB.
+- A worker container killed mid-task was reported as `error` (with its job) after 60 s.
 
 ## 7. Failure handling and recovery
 
@@ -451,7 +569,12 @@ resolved path verified to stay inside. v1 wrote `<page title>.html`, a path trav
 | Catalog file edited | Workers read the catalog per task; the API reloads it within 5 s, keeps the previous catalog if the new one is invalid, and logs why |
 | Earlier workflow in a session fails | Later workflows of that user are `skipped`; the report row says which workflow and step failed and why |
 | SMTP failure | Task still succeeds; summary says `emailed: false`; error logged |
-| Worker task exceeds `task_timeout` | RQ stops the task (in a forked work horse on POSIX, with a timer-based timeout on Windows) |
+| Worker task exceeds `task_timeout` | RQ stops the task (in a forked work horse on POSIX, with a timer-based timeout on Windows); the task is closed as `error` with the reason |
+| Task cannot start (invalid payload or catalog, unsaved scripts disabled) | The worker records `error` with the reason before RQ marks the job failed |
+| Worker dies mid-task (killed, out of memory, host lost) | Heartbeats stop; the API closes the task and its unfinished jobs as `error` after 60 s |
+| Redis unavailable while a task runs | Progress updates are dropped and logged; the run continues |
+| Event handler raises | Logged; the run continues |
+| Broken or conflicting library script | Listed with its problem in the UI and `/api/scripts`; left out of the catalog |
 
 ## 8. Decisions and trade-offs
 
@@ -459,24 +582,27 @@ resolved path verified to stay inside. v1 wrote `<page title>.html`, a path trav
 |---|---|---|
 | **Playwright** replaces Selenium 3 | Selenium 4 | Async API fits the scheduler; contexts give cheap isolation; auto-waiting; network-idle waits; managed browser builds; one API for three engines. Cost: browser binaries come from Playwright (`playwright install`) or an installed Chrome/Edge (`channel`). |
 | **pydantic IR** | Hand-written dataclass validation | Strict, fast validation with precise errors and discriminated unions; field docs drive `nauto actions` and the reference tables. Cost: one dependency. |
-| **Interpreted AST DSL** | Restricted `exec`, a custom grammar | Python syntax that editors highlight, with no execution path at all; a custom grammar would need its own parser and docs. Cost: deliberately small language (no runtime conditionals). |
+| **Interpreted AST DSL** | Restricted `exec`, a custom grammar | Python syntax that editors highlight, functions and control flow, with no execution path at all; a custom grammar would need its own parser and docs. Cost: a maintained interpreter, and decisions happen at compile time (no runtime conditionals). |
 | **Linear IR, `optional` steps** | Runtime branching | Declarative and identical across four formats; deterministic; analysable. Cost: complex branching belongs in Python code using the library. |
 | **Fresh context per job; pods reused** | Reusing contexts across jobs | Playwright cannot fully reset a context (storage of every origin, cache, service workers), so reuse would leak state between jobs. Measured: reusing *browsers* halves sequential time, and closing contexts in the background brought no gain. |
 | **Single asyncio process** | Thread or process per browser | The work is IPC-bound; Python used under 10 % CPU at 16 concurrent jobs. Horizontal scale comes from more worker processes. |
 | **Egress proxy for host policy** | `route()` interception only | `route()` misses redirect hops and cannot pin DNS answers. Cost: traffic passes through a local Python proxy when host filtering is on (off by default for library use). |
 | **RQ with JSON serialisation** | Celery, RQ with pickle | Keeps v1's stack and UI contract with less machinery; JSON removes deserialisation risk. |
+| **Polling UI** | Server-sent events, WebSockets | waitress serves one request per thread, so long-lived streams would exhaust it; polling every 1-2 s with event cursors is cheap, cacheable and proxy-friendly. Cost: up to a second of delay. |
+| **Periodic JPEG screenshots for live view** | CDP screencast, video recording | Works with every engine and backend, needs no per-viewer session, and the newest frame is all a monitor needs. Cost: about 20-60 kB per frame and a little renderer time per second. |
+| **Publisher thread + heartbeat** | Writing to Redis from the event loop; RQ's abandoned-job cleanup | Keeps Redis latency off the browser loop; detects dead workers in a minute instead of after RQ's maintenance interval. |
 | **Actions target the first match** | Playwright strict mode | Matches v1/Selenium semantics for existing XPath-heavy journals. Cost: ambiguous selectors are not flagged. |
 | **v1 importer kept** | Drop v1 support | Existing journals keep working; unsupported v1 constructs fail with migration hints. The bundled catalog was converted with it. |
-| **Dropped** | | The `rq-dashboard` container (a separate ops UI that would need its own hardening and testing against RQ 3 with JSON serialisation; use `rq info` or `GET /api/job/<id>`), wildcard CORS, the Flask debug server, v1's hard-coded "GET google.com" step after every task, the `setup.py` shell script and the geckodriver download. |
+| **Dropped** | | The `rq-dashboard` container (a separate ops UI that would need its own hardening and testing against RQ 3 with JSON serialisation; the Tasks tab, `GET /api/workers` and `rq info` cover it), wildcard CORS, the Flask debug server, v1's hard-coded "GET google.com" step after every task, the `setup.py` shell script and the geckodriver download. |
 
 ## 9. Testing strategy
 
 | Suite | What it covers | Browser |
 |---|---|---|
-| `tests/unit` | IR rules, templates, every parser (including a cross-format equivalence test), DSL security corpus and resource limits, v1 importer, config, network checks, egress proxy, artifacts, executor semantics, pool behaviour (packing, recycling, crashes, cancellation), runner scheduling, CLI | Fakes (`tests/support.py`) |
-| `tests/integration` | Every action group, failure reporting, cookie isolation between jobs and sharing within a job, parallel speed-up, crash recovery, network policy incl. redirect blocking, every example in `examples/`, the CLI end to end | Real Chromium (or `NAUTO_TEST_CHANNEL=chrome`) against `examples/site` |
-| `tests/server` | API contract and hardening, planning, report escaping, task execution, API → Redis → worker round trip | Fake Redis, faked browser layer |
-| `client` (Vitest) | UI: catalog loading, submitting, error display, filtering and deletion | happy-dom |
+| `tests/unit` | IR rules, templates, every parser (including a cross-format equivalence test), the DSL's language features, security corpus and budgets, v1 importer, config, network checks, egress proxy, artifacts, executor semantics, run events and live view, pool behaviour (packing, recycling, crashes, cancellation), runner scheduling, CLI, and docs kept in sync (every example in SCRIPTING.md compiles) | Fakes (`tests/support.py`) |
+| `tests/integration` | Every action group, failure reporting, cookie isolation between jobs and sharing within a job, parallel speed-up, crash recovery, network policy incl. redirect blocking, live-view frames (JPEG, no DOM changes), every example in `examples/`, the CLI end to end | Real Chromium (or `NAUTO_TEST_CHANNEL=chrome`) against `examples/site` |
+| `tests/server` | API contract and hardening, planning, report escaping, task execution, the task store and publisher (events, frames, heartbeats, outages), reconciliation of dead workers, workers, script library rules, direct runs, API → Redis → worker round trips | Fake Redis, faked browser layer |
+| `client` (Vitest) | UI: submitting rows, task list and detail, live view, logs and filters, completion notices, workers, the script editor (validation, saving, running, duplicating, deleting, the reference) | happy-dom |
 
 CI (`.github/workflows/ci.yml`) runs ruff, `mypy --strict` and the full suite on Python
 3.11 to 3.13 with Chromium's sandbox enabled, and builds and tests the UI. Firefox and

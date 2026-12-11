@@ -1,22 +1,34 @@
-"""Turning task requests into parallel nauto jobs.
+"""Turning requests into parallel nauto jobs.
 
 v1 ran every row of a request sequentially in one shared browser, so one user's session
 leaked into the next. v2 gives every user their own isolated job (a ``SWAP USER`` login
 followed by that user's workflows, in one browser context) and runs users in parallel.
+Direct runs (``POST /api/run``) get one isolated job per data row.
 """
 
 from __future__ import annotations
 
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 from itertools import groupby
+from typing import Final
 
 from nauto.errors import ConfigError
+from nauto.ir import Workflow
 from nauto.jobs import Job, WorkflowRun
 from nauto.results import JobResult, RunReport, Status
-from nauto.server.catalog import FIND_ORDER, GET_ORDER_BY_ID, SWAP_USER, Catalog
-from nauto.server.requests import Row, TaskRequest
+from nauto.server.catalog import FIND_ORDER, GET_ORDER_BY_ID, SWAP_USER, Catalog, parse_script
+from nauto.server.requests import Row, RunRequest, TaskRequest
 
-__all__ = ["Plan", "ReportLine", "plan_jobs", "plan_scan"]
+__all__ = ["Plan", "ReportLine", "plan_direct", "plan_jobs", "plan_scan", "resolve_run"]
+
+_TITLE_LENGTH: Final = 120
+
+
+def _title(parts: Iterable[str], prefix: str = "") -> str:
+    unique = list(dict.fromkeys(part for part in parts if part))
+    text = prefix + ", ".join(unique)
+    return text if len(text) <= _TITLE_LENGTH else text[: _TITLE_LENGTH - 1] + "…"
 
 
 @dataclass(frozen=True)
@@ -44,6 +56,16 @@ class Plan:
     jobs: list[Job] = field(default_factory=list)
     traced: list[_Traced] = field(default_factory=list)
     skipped: list[ReportLine] = field(default_factory=list)
+    title: str = ""
+    """Short description shown in task lists."""
+
+    def add_job(self, job: Job, user: str) -> None:
+        """Add a prepared job whose every workflow run is reported."""
+        index = len(self.jobs)
+        self.jobs.append(job)
+        for position, run in enumerate(job.runs):
+            env = run.workflow.env or ""
+            self.traced.append(_Traced(index, position, user, env, run.workflow.name))
 
     def add(self, runs: list[WorkflowRun], traced_from: int, user: str, name: str) -> None:
         index = len(self.jobs)
@@ -116,6 +138,7 @@ def plan_jobs(request: TaskRequest, catalog: Catalog) -> Plan:
             runs.append(WorkflowRun(workflow, {**row.lut, "usrId": user}))
         if runs:
             plan.add(runs, traced_from=1, user=user, name=f"user {user}")
+    plan.title = _title(traced.name for traced in plan.traced)
     return plan
 
 
@@ -142,4 +165,41 @@ def plan_scan(request: TaskRequest, catalog: Catalog) -> Plan:
             for row in members
         ]
         plan.add(runs, traced_from=1, user=user, name=f"user {user}")
+    orders = (row.orderId or "" for row in rows if row.orderId)
+    users = (f"user {row.usrId}" for row in finds if row.usrId)
+    plan.title = _title([*orders, *users], prefix="orders: ")
+    return plan
+
+
+def resolve_run(
+    request: RunRequest, catalog: Catalog, *, internal_envs: Iterable[str] = ()
+) -> list[Workflow]:
+    """The workflows a direct run executes (internal workflows cannot be run directly)."""
+    if request.workflow is not None:
+        key = request.workflow
+        workflow = catalog.get(key.env, key.name)
+        if workflow is None or not catalog.is_public(workflow):
+            raise ConfigError(f"the catalog has no workflow {key.env!r}/{key.name!r}")
+        return [workflow]
+    if request.script is None:  # pragma: no cover - guaranteed by RunRequest
+        raise ConfigError("nothing to run")
+    script = request.script
+    return parse_script(
+        script.source,
+        format=script.format,
+        name=script.name,
+        internal_envs=internal_envs,
+        source=f"{script.name} (unsaved)",
+    )
+
+
+def plan_direct(workflows: Sequence[Workflow], request: RunRequest) -> Plan:
+    """``POST /api/run``: one isolated job per data row (or a single job), running the
+    workflows in order."""
+    plan = Plan()
+    rows = request.rows or [{}]
+    for job in Job.matrix(workflows, rows, chain=True, variables=request.variables):
+        plan.add_job(job, user=job.label)
+    names = _title(f"{wf.env}/{wf.name}" if wf.env else wf.name for wf in workflows)
+    plan.title = names + (f" ({len(request.rows)} rows)" if len(request.rows) > 1 else "")
     return plan

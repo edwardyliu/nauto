@@ -1,10 +1,21 @@
 # nauto web UI
 
-A small React app for the nauto job service: build a table of users / order IDs and
-catalog workflows, then queue it (`Send` runs workflows per user, `Scan` finds or looks
-up orders). Results are emailed by the worker; the UI shows the task ID.
+A React app for the nauto job service, with three tabs:
 
-Built with React 19, MUI 9 and Vite. Requires Node.js 22.12 or later.
+- **Run**: build a table of users / order IDs and catalog workflows, then queue it (`Send`
+  runs workflows per user, `Scan` finds or looks up orders). An emailed report is optional.
+- **Tasks**: every task with its status and progress, and which worker is running what.
+  A task's page shows its jobs, the selected job's browser live (refreshed every second),
+  the log (step results, script `log()` messages, worker messages; filterable by job and
+  level) and the results (downloadable as CSV). The UI announces tasks that finish while
+  it is open, optionally as desktop notifications.
+- **Scripts**: write, check (as you type), save, duplicate, delete and run scripts in any
+  nauto format, with line numbers, Python-style indentation and an action reference.
+  Editing needs `NAUTO_SCRIPTS_DIR` on the service; without it, scripts are read-only.
+
+Views are addressed by the URL hash (`#/tasks/<id>`, `#/scripts/<id>`), so they can be
+bookmarked and reloaded. Built with React 19, MUI 9 and Vite. Requires Node.js 22.12 or
+later.
 
 ```bash
 npm ci            # install exactly what package-lock.json pins
@@ -14,4 +25,5 @@ npm run build     # production bundle in dist/
 ```
 
 `nauto serve` serves the built bundle when `NAUTO_UI_DIR` points at `dist/` (the Docker
-image does this automatically). See the repository README for the API it talks to.
+image does this automatically). See the repository README for the API it talks to, and
+[docs/SCRIPTING.md](../docs/SCRIPTING.md) for the scripting language.

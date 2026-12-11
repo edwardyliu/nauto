@@ -60,10 +60,20 @@ class FakeDriver:
         return [action_name(type(step)) for step in self.calls]
 
 
+FAKE_JPEG = b"\xff\xd8\xff\xe0fake-frame\xff\xd9"
+
+
 @dataclass
 class FakeSession:
     driver: FakeDriver
     closed: bool = False
+    frames: int = 0
+
+    async def capture_frame(self, *, quality: int, timeout_ms: float) -> bytes | None:
+        if self.closed:
+            return None
+        self.frames += 1
+        return FAKE_JPEG
 
     async def close(self) -> None:
         self.closed = True
@@ -146,6 +156,18 @@ class _Handler(http.server.SimpleHTTPRequestHandler):
             delay = min(float(query.get("ms", ["300"])[0]), 5_000) / 1000
             time.sleep(delay)
             self._send(json.dumps({"slept": delay}).encode(), "application/json")
+        elif parts.path == "/observe":
+            # Counts DOM mutations (ignoring its own title updates) into the title.
+            body = (
+                b"<title>mutations: 0</title><body><p id='p'>watch me</p><script>"
+                b"let n = 0; new MutationObserver(records => {"
+                b" const seen = records.filter(r => r.target.nodeName !== 'TITLE').length;"
+                b" if (seen) { n += seen; document.title = 'mutations: ' + n; }"
+                b"}).observe(document.documentElement,"
+                b" {subtree: true, childList: true, attributes: true, characterData: true});"
+                b"</script></body>"
+            )
+            self._send(body, "text/html")
         elif parts.path == "/set-cookie":
             value = query.get("value", ["x"])[0]
             body = f"<title>cookie set</title><p id='set'>{value}</p>".encode()

@@ -58,6 +58,9 @@ class ServerSettings(BaseModel):
     """Redis queue name shared by the API and workers."""
     catalog_dir: Path | None = None
     """Workflow catalog directory; defaults to the bundled catalog."""
+    scripts_dir: Path | None = None
+    """Writable directory for scripts created in the web UI; unset makes the service
+    read-only (no script editing and no unsaved-script runs)."""
     ui_dir: Path | None = None
     """Built web UI (``client/dist``) to serve at ``/``; omit to serve the API only."""
     internal_envs: tuple[str, ...] = ("DELTA",)
@@ -73,7 +76,9 @@ class ServerSettings(BaseModel):
     task_timeout: Annotated[int, Field(ge=10)] = 3_600
     """Seconds a queued task may run before the worker kills it."""
     result_ttl: Annotated[int, Field(ge=0)] = 86_400
-    """Seconds task results are kept in Redis."""
+    """Seconds task results (and their logs) are kept in Redis."""
+    frame_ttl: Annotated[int, Field(ge=60)] = 3_600
+    """Seconds the latest live-view frame of each job is kept in Redis."""
     smtp: SmtpSettings = Field(default_factory=SmtpSettings)
     """Outgoing mail (``NAUTO_SMTP_*``)."""
 
@@ -114,12 +119,21 @@ class ServerSettings(BaseModel):
             raise ConfigError(details) from None
 
 
+SERVICE_LIVE_VIEW_INTERVAL: Final = 1.0
+
+
 def runner_config(environ: Mapping[str, str] | None = None, **overrides: Any) -> RunnerConfig:
-    """Runner settings for service tasks: private networks are blocked unless the
-    operator explicitly allows them, because task variables (URLs) come from users."""
+    """Runner settings for service tasks.
+
+    Private networks are blocked unless the operator explicitly allows them, because task
+    variables (URLs) come from users. Live view is on (one frame per second) unless
+    ``NAUTO_LIVE_VIEW_INTERVAL`` says otherwise (``none`` turns it off).
+    """
     source = os.environ if environ is None else environ
     config = RunnerConfig.from_env(source, **overrides)
     if "NAUTO_NETWORK__BLOCK_PRIVATE_NETWORKS" not in source:
         network = config.network.model_copy(update={"block_private_networks": True})
         config = config.model_copy(update={"network": network})
+    if "NAUTO_LIVE_VIEW_INTERVAL" not in source and "live_view_interval" not in overrides:
+        config = config.model_copy(update={"live_view_interval": SERVICE_LIVE_VIEW_INTERVAL})
     return config
