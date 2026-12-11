@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import TerminalRounded from '@mui/icons-material/TerminalRounded'
 import Box from '@mui/material/Box'
 import FormControl from '@mui/material/FormControl'
 import FormControlLabel from '@mui/material/FormControlLabel'
@@ -10,19 +11,23 @@ import Switch from '@mui/material/Switch'
 import Typography from '@mui/material/Typography'
 
 import { formatBytes, formatClock, formatDuration } from '../status.js'
+import { MONO } from '../theme.jsx'
 
 const LEVELS = ['debug', 'info', 'warning', 'error']
-const COLORS = {
-  debug: 'text.secondary',
-  info: 'text.primary',
-  warning: 'warning.main',
-  error: 'error.main',
-  passed: 'success.main',
-  failed: 'error.main',
-  ignored: 'text.secondary',
+const TAGS = { debug: 'DEBUG', info: 'INFO', warning: 'WARN', error: 'ERROR' }
+// Tones on the terminal surface, which is dark in both colour modes.
+const TONES = {
+  debug: 'terminal.dim',
+  info: 'terminal.text',
+  warning: '#fbb315',
+  error: '#eb6263',
+  passed: '#53c556',
+  failed: '#eb6263',
+  ignored: 'terminal.dim',
+  skipped: 'terminal.dim',
 }
 
-// One readable line per event: [time, job, tag, text, color].
+// One readable line per event: [tag, text, tone].
 export function describe(event) {
   switch (event.kind) {
     case 'job_started':
@@ -81,10 +86,14 @@ export default function LogViewer({ events, jobs, jobFilter, setJobFilter, trunc
   }, [visible.length])
 
   return (
-    <Paper variant="outlined" sx={{ p: 1.5 }}>
-      <Box sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 2, mb: 1 }}>
-        <Typography variant="subtitle2" sx={{ flex: 1 }}>
+    <Paper variant="outlined" sx={{ p: 2, borderRadius: '14px' }}>
+      <Box sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 1.5, mb: 1.5 }}>
+        <Typography variant="subtitle2" sx={{ display: 'flex', alignItems: 'center', gap: 0.75, mr: 'auto' }}>
+          <TerminalRounded fontSize="small" sx={{ color: 'text.secondary' }} />
           Logs
+          <Typography component="span" variant="caption" color="text.secondary">
+            {visible.length} line{visible.length === 1 ? '' : 's'}
+          </Typography>
         </Typography>
         <FormControl size="small" sx={{ minWidth: 180 }}>
           <InputLabel id="log-job">Job</InputLabel>
@@ -102,7 +111,7 @@ export default function LogViewer({ events, jobs, jobFilter, setJobFilter, trunc
             ))}
           </Select>
         </FormControl>
-        <FormControl size="small" sx={{ minWidth: 130 }}>
+        <FormControl size="small" sx={{ minWidth: 150 }}>
           <InputLabel id="log-level">Level</InputLabel>
           <Select
             labelId="log-level"
@@ -120,6 +129,7 @@ export default function LogViewer({ events, jobs, jobFilter, setJobFilter, trunc
         <FormControlLabel
           control={<Switch size="small" checked={showSteps} onChange={(e) => setShowSteps(e.target.checked)} />}
           label="Steps"
+          sx={{ mr: 0 }}
         />
       </Box>
       <Box
@@ -130,45 +140,67 @@ export default function LogViewer({ events, jobs, jobFilter, setJobFilter, trunc
           const element = event.currentTarget
           stick.current = element.scrollHeight - element.scrollTop - element.clientHeight < 24
         }}
-        sx={{
-          fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
-          fontSize: 13,
-          lineHeight: 1.6,
-          bgcolor: 'grey.50',
-          border: 1,
-          borderColor: 'divider',
-          borderRadius: 1,
-          p: 1,
-          height: 360,
+        sx={(theme) => ({
+          fontFamily: MONO,
+          fontSize: 12.5,
+          lineHeight: 1.7,
+          color: theme.vars.palette.terminal.text,
+          bgcolor: theme.vars.palette.terminal.background,
+          borderRadius: '10px',
+          px: 2,
+          py: 1.5,
+          height: 380,
           overflow: 'auto',
-          whiteSpace: 'pre-wrap',
-          wordBreak: 'break-word',
-        }}
+          colorScheme: 'dark',
+        })}
       >
         {truncated && (
-          <Box sx={{ color: 'text.secondary' }}>… older events were trimmed by the server</Box>
+          <Box sx={{ color: 'terminal.dim' }}>… older events were trimmed by the server</Box>
         )}
         {visible.map((event) => {
           const [tag, text, tone] = describe(event)
           const who = event.job_id ? names[event.job_id] || event.job : 'worker'
+          const color = TONES[tone] ?? 'terminal.text'
           return (
-            <Box key={event.id} data-kind={event.kind} sx={{ color: COLORS[tone] ?? 'text.primary' }}>
-              <Box component="span" sx={{ color: 'text.secondary' }}>
-                {formatClock(event.ts)}{' '}
+            <Box key={event.id} data-kind={event.kind} sx={{ display: 'flex', gap: 1.5, alignItems: 'baseline' }}>
+              <Box component="span" sx={{ color: 'terminal.dim', flexShrink: 0 }}>
+                {formatClock(event.ts)}
               </Box>
               {jobFilter === 'all' && (
-                <Box component="span" sx={{ color: 'primary.main' }}>
-                  {who}{' '}
+                <Box
+                  component="span"
+                  title={who}
+                  sx={{
+                    color: 'terminal.accent',
+                    flexShrink: 0,
+                    width: '16ch',
+                    overflow: 'hidden',
+                    textOverflow: 'ellipsis',
+                    whiteSpace: 'nowrap',
+                  }}
+                >
+                  {who}
                 </Box>
               )}
-              <Box component="span" sx={{ fontWeight: 600 }}>
-                {tag}
-              </Box>{' '}
-              {text}
+              <Box component="span" sx={{ color, fontWeight: 700, flexShrink: 0, width: '5ch' }}>
+                {event.kind === 'log' ? TAGS[tag] ?? tag : tag}
+              </Box>
+              <Box
+                component="span"
+                sx={{
+                  flex: 1,
+                  minWidth: 0,
+                  whiteSpace: 'pre-wrap',
+                  overflowWrap: 'anywhere',
+                  color: tone === 'failed' || tone === 'error' ? color : 'inherit',
+                }}
+              >
+                {text}
+              </Box>
             </Box>
           )
         })}
-        {visible.length === 0 && <Box sx={{ color: 'text.secondary' }}>No log lines yet.</Box>}
+        {visible.length === 0 && <Box sx={{ color: 'terminal.dim' }}>No log lines yet.</Box>}
       </Box>
     </Paper>
   )

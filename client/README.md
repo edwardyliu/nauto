@@ -1,6 +1,7 @@
 # nauto web UI
 
-A React app for the nauto job service, with three tabs:
+A React app for the nauto job service, with three pages in a sidebar (a top bar with a
+menu on small screens) and light, dark and system colour modes:
 
 - **Run**: build a table of users / order IDs and catalog workflows, then queue it (`Send`
   runs workflows per user, `Scan` finds or looks up orders). An emailed report is optional.

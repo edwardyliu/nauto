@@ -38,6 +38,16 @@ export function elapsed(item, now = Date.now() / 1000) {
   return end == null ? null : Math.max(0, end - start)
 }
 
+// "just now", "4 min ago", "3 h ago", then the date.
+export function formatRelative(ts, now = Date.now() / 1000) {
+  if (!ts) return '—'
+  const seconds = Math.max(0, now - ts)
+  if (seconds < 45) return 'just now'
+  if (seconds < 3600) return `${Math.round(seconds / 60)} min ago`
+  if (seconds < 86400) return `${Math.round(seconds / 3600)} h ago`
+  return new Date(ts * 1000).toLocaleDateString([], { month: 'short', day: 'numeric' })
+}
+
 export function formatBytes(size) {
   if (size == null) return ''
   if (size < 1024) return `${size} B`

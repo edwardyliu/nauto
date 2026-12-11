@@ -130,10 +130,14 @@ test('lists tasks and shows a task with its jobs, live view and logs', async () 
     { id: '4-0', kind: 'log', job_id: '', job: '', ts: 1_700_000_004, level: 'info', message: 'task started: 1 job(s)', source: 'worker' },
   ]
   render(<App />)
-  fireEvent.click(screen.getByRole('tab', { name: /Tasks/ }))
+  fireEvent.click(screen.getByRole('link', { name: /Tasks/ }))
   const row = await screen.findByTestId('task-abc123')
   expect(within(row).getByText('Running')).toBeTruthy()
   expect(within(screen.getByTestId('task-old1')).getByText('Failed')).toBeTruthy()
+
+  const summary = screen.getByRole('region', { name: 'task summary' })
+  expect(within(summary).getAllByText('of the latest 2 tasks')).toHaveLength(2) // passed and failed
+  expect(within(summary).getByText('right now').previousSibling.textContent).toBe('1')
 
   fireEvent.click(row)
   expect(await screen.findByText('Live view · hello[1]')).toBeTruthy()
@@ -145,6 +149,9 @@ test('lists tasks and shows a task with its jobs, live view and logs', async () 
   await waitFor(() => expect(within(log).getByText(/hello ann/)).toBeTruthy())
   expect(within(log).getByText(/step 1 goto · 120 ms/)).toBeTruthy()
   expect(within(log).getByText(/task started: 1 job/)).toBeTruthy()
+  // The test API repeats the same events on every poll: they are shown once.
+  await new Promise((resolve) => setTimeout(resolve, 1300))
+  expect(within(log).getAllByText(/hello ann/)).toHaveLength(1)
 
   fireEvent.mouseDown(screen.getByLabelText('Level'))
   fireEvent.click(await screen.findByRole('option', { name: 'warning and up' }))
@@ -186,7 +193,7 @@ test('shows results and errors of finished tasks', async () => {
 test('shows which worker runs which task, and warns when none is up', async () => {
   tasks = () => [task()]
   render(<App />)
-  fireEvent.click(screen.getByRole('tab', { name: /Tasks/ }))
+  fireEvent.click(screen.getByRole('link', { name: /Tasks/ }))
   expect(await screen.findByText(/No workers are running/)).toBeTruthy()
   cleanup()
 
@@ -206,4 +213,24 @@ test('reports unknown tasks', async () => {
   routes({ 'GET /api/tasks/*': () => json({ status: 'error', message: 'unknown task' }, 404) })
   render(<App />)
   expect(await screen.findByText('This task does not exist or has expired.')).toBeTruthy()
+})
+
+test('switches between light, dark and system colour modes', async () => {
+  window.localStorage.removeItem('nauto-mode')
+  render(<App />)
+  fireEvent.click(await screen.findByRole('button', { name: 'dark mode' }))
+  await waitFor(() => expect(window.localStorage.getItem('nauto-mode')).toBe('dark'))
+  expect(screen.getByRole('button', { name: 'dark mode' }).getAttribute('aria-pressed')).toBe('true')
+  fireEvent.click(screen.getByRole('button', { name: 'system mode' }))
+  await waitFor(() => expect(window.localStorage.getItem('nauto-mode')).toBe('system'))
+})
+
+test('navigates with the sidebar links', async () => {
+  render(<App />)
+  const scripts = screen.getByRole('link', { name: 'Scripts' })
+  expect(scripts.getAttribute('href')).toBe('#/scripts')
+  fireEvent.click(scripts)
+  await waitFor(() => expect(window.location.hash).toBe('#/scripts'))
+  expect(screen.getByRole('link', { name: 'Scripts' }).getAttribute('aria-current')).toBe('page')
+  expect(await screen.findByRole('heading', { name: 'Scripts' })).toBeTruthy()
 })

@@ -1,20 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import NotificationsIcon from '@mui/icons-material/Notifications'
-import NotificationsOffIcon from '@mui/icons-material/NotificationsOff'
-import AppBar from '@mui/material/AppBar'
-import Badge from '@mui/material/Badge'
-import Box from '@mui/material/Box'
-import Container from '@mui/material/Container'
-import IconButton from '@mui/material/IconButton'
-import Tab from '@mui/material/Tab'
-import Tabs from '@mui/material/Tabs'
-import Toolbar from '@mui/material/Toolbar'
-import Tooltip from '@mui/material/Tooltip'
-import Typography from '@mui/material/Typography'
 
-import { fetchCatalog, fetchConfig, fetchTasks, submitTask } from './api.js'
+import { fetchCatalog, fetchConfig, fetchTasks, fetchWorkers, submitTask } from './api.js'
 import { useHashLocation, usePolling } from './hooks.js'
 import { isActive, STATUS } from './status.js'
+import { AppTheme } from './theme.jsx'
+import AppShell from './components/AppShell.jsx'
 import Notification from './components/Notification.jsx'
 import OrdersTable from './components/OrdersTable.jsx'
 import ScriptsView from './components/ScriptsView.jsx'
@@ -27,6 +17,14 @@ const OUTCOME = { passed: 'passed', failed: 'failed', error: 'stopped with an er
 const canNotify = () => typeof globalThis.Notification === 'function'
 
 export default function App() {
+  return (
+    <AppTheme>
+      <Workspace />
+    </AppTheme>
+  )
+}
+
+function Workspace() {
   const [location, navigate] = useHashLocation()
   const [config, setConfig] = useState(DEFAULT_CONFIG)
   const [catalog, setCatalog] = useState([])
@@ -36,6 +34,7 @@ export default function App() {
   const [notice, setNotice] = useState(null)
   const [tasks, setTasks] = useState([])
   const [tasksLoaded, setTasksLoaded] = useState(false)
+  const [workers, setWorkers] = useState(null)
   const [desktop, setDesktop] = useState(
     () => canNotify() && globalThis.Notification.permission === 'granted',
   )
@@ -88,6 +87,15 @@ export default function App() {
   const active = tasks.filter((task) => isActive(task.status)).length
   usePolling(loadTasks, active > 0 || location.tab === 'tasks' ? 2000 : 10000)
 
+  const loadWorkers = useCallback(async () => {
+    try {
+      setWorkers(await fetchWorkers())
+    } catch {
+      setWorkers(null) // the task list reports API problems
+    }
+  }, [])
+  usePolling(loadWorkers, location.tab === 'tasks' ? 5000 : 15000)
+
   useEffect(() => {
     document.title = active > 0 ? `(${active}) nauto` : 'nauto'
   }, [active])
@@ -134,38 +142,14 @@ export default function App() {
 
   return (
     <>
-      <AppBar position="static" color="default" elevation={0} sx={{ borderBottom: 1, borderColor: 'divider' }}>
-        <Toolbar sx={{ gap: 2 }}>
-          <Typography variant="h6" sx={{ fontWeight: 700 }}>
-            nauto
-          </Typography>
-          <Tabs
-            value={location.tab}
-            onChange={(_, tab) => navigate(tab)}
-            aria-label="sections"
-            sx={{ flex: 1 }}
-          >
-            <Tab value="run" label="Run" />
-            <Tab
-              value="tasks"
-              label={
-                <Badge color="info" badgeContent={active} invisible={active === 0}>
-                  <Box component="span" sx={{ pr: active ? 1.5 : 0 }}>
-                    Tasks
-                  </Box>
-                </Badge>
-              }
-            />
-            <Tab value="scripts" label="Scripts" />
-          </Tabs>
-          <Tooltip title={desktop ? 'Desktop notifications on' : 'Notify me on my desktop when tasks finish'}>
-            <IconButton aria-label="desktop notifications" onClick={toggleDesktop}>
-              {desktop ? <NotificationsIcon color="primary" /> : <NotificationsOffIcon />}
-            </IconButton>
-          </Tooltip>
-        </Toolbar>
-      </AppBar>
-      <Container maxWidth="xl" sx={{ py: 2 }}>
+      <AppShell
+        tab={location.tab}
+        onNavigate={(tab) => navigate(tab)}
+        activeCount={active}
+        workers={workers}
+        desktop={desktop}
+        onToggleDesktop={toggleDesktop}
+      >
         {location.tab === 'run' && (
           <OrdersTable
             busy={busy}
@@ -189,6 +173,7 @@ export default function App() {
             onSelect={(id) => navigate('tasks', id)}
             onBack={() => navigate('tasks')}
             onNotice={onNotice}
+            workers={workers}
           />
         )}
         {location.tab === 'scripts' && (
@@ -201,7 +186,7 @@ export default function App() {
             onCatalogChanged={loadCatalog}
           />
         )}
-      </Container>
+      </AppShell>
       <Notification notice={notice} onClose={() => setNotice(null)} />
     </>
   )

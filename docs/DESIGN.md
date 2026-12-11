@@ -167,7 +167,9 @@ sequenceDiagram
 
   The API writes the library and reloads the catalog at once. Workers mount it
   read-only and load it per task.
-- **Web UI** (`client/`). React with MUI. It polls instead of keeping SSE or WebSocket
+- **Web UI** (`client/`). React with MUI, themed in `theme.jsx`: light and dark colour
+  schemes are each chosen rather than inverted, served as CSS variables, and status colours
+  always come with an icon and a label. It polls instead of keeping SSE or WebSocket
   connections, because waitress serves one request per thread: the task list every 2 s
   (10 s when idle), an open task and its events every second (with a cursor), and the
   selected job's frame as an `<img>` refreshed every second. A task seen as active that
@@ -593,7 +595,7 @@ resolved path verified to stay inside. v1 wrote `<page title>.html`, a path trav
 | **Publisher thread + heartbeat** | Writing to Redis from the event loop; RQ's abandoned-job cleanup | Keeps Redis latency off the browser loop; detects dead workers in a minute instead of after RQ's maintenance interval. |
 | **Actions target the first match** | Playwright strict mode | Matches v1/Selenium semantics for existing XPath-heavy journals. Cost: ambiguous selectors are not flagged. |
 | **v1 importer kept** | Drop v1 support | Existing journals keep working; unsupported v1 constructs fail with migration hints. The bundled catalog was converted with it. |
-| **Dropped** | | The `rq-dashboard` container (a separate ops UI that would need its own hardening and testing against RQ 3 with JSON serialisation; the Tasks tab, `GET /api/workers` and `rq info` cover it), wildcard CORS, the Flask debug server, v1's hard-coded "GET google.com" step after every task, the `setup.py` shell script and the geckodriver download. |
+| **Dropped** | | The `rq-dashboard` container (a separate ops UI that would need its own hardening and testing against RQ 3 with JSON serialisation; the Tasks page, `GET /api/workers` and `rq info` cover it), wildcard CORS, the Flask debug server, v1's hard-coded "GET google.com" step after every task, the `setup.py` shell script and the geckodriver download. |
 
 ## 9. Testing strategy
 

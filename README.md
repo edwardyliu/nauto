@@ -650,7 +650,7 @@ Workers also read every runner setting above.
 ## The job service
 
 The service puts nauto behind a web UI and an HTTP API; Redis-backed workers do the
-browsing. The web UI has three tabs:
+browsing. The web UI has three pages, reached from its sidebar:
 
 - **Run**: nauto 1's table of user IDs, order IDs and catalog workflows. Queue it, and
   optionally receive an emailed CSV/HTML report. Each user's rows run as one isolated
@@ -668,7 +668,8 @@ browsing. The web UI has three tabs:
   - the results, downloadable as CSV.
 
 When a task finishes, the UI says so, with a link to the task (and, if you allow it, a
-desktop notification). The browser tab's title counts running tasks.
+desktop notification). The browser tab's title counts running tasks. The sidebar shows how
+many workers are online, and switches between light, dark and system colour modes.
 
 ```mermaid
 flowchart LR
@@ -883,9 +884,9 @@ in-process controls cannot contain a fully compromised browser.
 | `host '...' is a private or local network address (blocked)` / `resolves to a private or local network address` | Expected when `block_private_networks` is on (the service default; `NAUTO_BLOCK_PRIVATE_NETWORKS=false` in `.env` turns it off for compose) |
 | `host '...' could not be resolved (private-network blocking fails closed)` | DNS inside the container did not answer for that name, so the host is refused rather than guessed. Check the resolver: some host DNS filters drop names, which `docker run --dns 1.1.1.1 ...` or a fixed `dns:` entry in compose works around |
 | Service answers 400 for every request | The `Host` header is not trusted: set `NAUTO_TRUSTED_HOSTS` to the name you use |
-| A task stays `queued` | No worker is running for that queue: the Tasks tab warns about this. Start `nauto worker` (same `NAUTO_REDIS_URL` and `NAUTO_QUEUE`) |
+| A task stays `queued` | No worker is running for that queue: the Tasks page warns about this. Start `nauto worker` (same `NAUTO_REDIS_URL` and `NAUTO_QUEUE`) |
 | A task ends in `error: the worker stopped responding` | The worker process died mid-task (out of memory, container killed): check the worker's logs, `mem_limit` and `shm_size` |
-| The Scripts tab is read-only | Set `NAUTO_SCRIPTS_DIR` to a directory writable by the API (and readable by workers) |
+| The Scripts page is read-only | Set `NAUTO_SCRIPTS_DIR` to a directory writable by the API (and readable by workers) |
 | `nauto worker` on Windows | Runs RQ's in-process worker with timer-based timeouts (no `fork`); prefer Linux or Docker for production |
 | Typed text is lower-case although `Shift` is held | `type()` sends characters, not key presses; use `press("Shift+KeyA")` or type the capital letter |
 | Failure screenshots and snapshots | In `./nauto-artifacts/<job id>/` for the CLI (`--artifacts DIR`), or `JobResult.artifacts` in code |

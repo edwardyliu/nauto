@@ -1,8 +1,9 @@
 import { forwardRef, useImperativeHandle, useMemo, useRef } from 'react'
 import Box from '@mui/material/Box'
 
+import { MONO, paletteColor } from '../theme.jsx'
+
 const INDENT = '    '
-const MONO = 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace'
 
 function lineStart(text, line) {
   let offset = 0
@@ -83,17 +84,27 @@ const CodeEditor = forwardRef(function CodeEditor(
 
   return (
     <Box
-      sx={{
+      sx={(theme) => ({
         display: 'flex',
         border: 1,
         borderColor: 'divider',
-        borderRadius: 1,
+        borderRadius: '10px',
         overflow: 'hidden',
-        bgcolor: readOnly ? 'grey.50' : 'background.paper',
+        bgcolor: 'code.background',
+        color: 'code.text',
         fontFamily: MONO,
         fontSize: 13,
         lineHeight: '20px',
-      }}
+        opacity: readOnly ? 0.92 : 1,
+        transition: 'border-color 120ms, box-shadow 120ms',
+        '&:focus-within': readOnly
+          ? {}
+          : {
+              borderColor: theme.vars.palette.primary.main,
+              boxShadow: `0 0 0 3px ${theme.alpha(theme.vars.palette.primary.main, 0.18)}`,
+            },
+        '& .error-line': { color: paletteColor(theme, 'status.failed'), fontWeight: 700 },
+      })}
     >
       <Box
         ref={gutter}
@@ -103,18 +114,17 @@ const CodeEditor = forwardRef(function CodeEditor(
           px: 1,
           minWidth: 44,
           textAlign: 'right',
-          color: 'text.disabled',
-          bgcolor: 'grey.100',
+          color: 'code.gutterText',
+          bgcolor: 'code.gutter',
+          borderRight: 1,
+          borderColor: 'divider',
           userSelect: 'none',
           overflow: 'hidden',
           height: minLines * 20 + 16,
         }}
       >
         {Array.from({ length: lines }, (_, index) => (
-          <div
-            key={index}
-            style={index + 1 === errorLine ? { color: '#d32f2f', fontWeight: 700 } : undefined}
-          >
+          <div key={index} className={index + 1 === errorLine ? 'error-line' : undefined}>
             {index + 1}
           </div>
         ))}

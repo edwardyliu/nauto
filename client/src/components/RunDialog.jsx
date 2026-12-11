@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import PlayArrowIcon from '@mui/icons-material/PlayArrow'
+import PlayArrowRounded from '@mui/icons-material/PlayArrowRounded'
 import Alert from '@mui/material/Alert'
 import Button from '@mui/material/Button'
 import Dialog from '@mui/material/Dialog'
@@ -12,8 +12,9 @@ import TextField from '@mui/material/TextField'
 
 import { runDirect } from '../api.js'
 import { parseDataRows } from '../rows.js'
+import { MONO } from '../theme.jsx'
 
-const MONO = { fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace', fontSize: 13 }
+const CODE = { fontFamily: MONO, fontSize: 13 }
 
 // Queue a direct run: a catalog workflow (pick one of `workflows`) or the editor's
 // script (`script`), once or once per data row, with optional variables.
@@ -82,7 +83,7 @@ export default function RunDialog({ open, onClose, title, script, workflows = []
             minRows={3}
             value={variables}
             onChange={(event) => setVariables(event.target.value)}
-            slotProps={{ htmlInput: { style: MONO } }}
+            slotProps={{ htmlInput: { style: CODE } }}
           />
           <TextField
             label="Data rows (optional CSV)"
@@ -92,7 +93,7 @@ export default function RunDialog({ open, onClose, title, script, workflows = []
             minRows={3}
             value={rows}
             onChange={(event) => setRows(event.target.value)}
-            slotProps={{ htmlInput: { style: MONO } }}
+            slotProps={{ htmlInput: { style: CODE } }}
           />
           {email && (
             <TextField
@@ -105,11 +106,11 @@ export default function RunDialog({ open, onClose, title, script, workflows = []
           {error && <Alert severity="error">{error}</Alert>}
         </Stack>
       </DialogContent>
-      <DialogActions>
+      <DialogActions sx={{ px: 3, pb: 2.5 }}>
         <Button onClick={onClose}>Cancel</Button>
         <Button
           variant="contained"
-          endIcon={<PlayArrowIcon />}
+          endIcon={<PlayArrowRounded />}
           disabled={busy || (!script && !chosen)}
           onClick={submit}
         >

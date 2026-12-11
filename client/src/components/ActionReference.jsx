@@ -9,7 +9,9 @@ import Divider from '@mui/material/Divider'
 import TextField from '@mui/material/TextField'
 import Typography from '@mui/material/Typography'
 
-const MONO = { fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace' }
+import { MONO } from '../theme.jsx'
+
+const CODE = { fontFamily: MONO }
 
 // click([selector]), fill(selector, value), type([selector], text): brackets mark
 // arguments that may be left out.
@@ -62,10 +64,10 @@ export default function ActionReference({ reference, onInsert }) {
       />
       <Box sx={{ maxHeight: 520, overflow: 'auto' }}>
         {actions.map((action) => (
-          <Accordion key={action.name} disableGutters elevation={0} sx={{ '&:before': { display: 'none' } }}>
+          <Accordion key={action.name} sx={{ borderBottom: 1, borderColor: 'divider' }}>
             <AccordionSummary sx={{ px: 1, minHeight: 0, '& .MuiAccordionSummary-content': { my: 0.75 } }}>
               <Box>
-                <Typography variant="body2" sx={{ ...MONO, fontWeight: 600 }}>
+                <Typography variant="body2" sx={{ ...CODE, fontWeight: 600 }}>
                   {signature(action)}
                 </Typography>
                 <Typography variant="caption" color="text.secondary">
@@ -76,7 +78,7 @@ export default function ActionReference({ reference, onInsert }) {
             <AccordionDetails sx={{ px: 1, pt: 0 }}>
               {action.fields.map((field) => (
                 <Typography key={field.name} variant="caption" component="div" sx={{ mb: 0.5 }}>
-                  <Box component="span" sx={{ ...MONO, fontWeight: 600 }}>
+                  <Box component="span" sx={{ ...CODE, fontWeight: 600 }}>
                     {field.name}
                   </Box>
                   {field.required ? ' (required)' : ` = ${JSON.stringify(field.default)}`}
@@ -94,7 +96,7 @@ export default function ActionReference({ reference, onInsert }) {
         ))}
         <Divider sx={{ my: 1 }} />
         <Typography variant="subtitle2">Aliases</Typography>
-        <Typography variant="caption" component="div" sx={{ ...MONO, mb: 1 }}>
+        <Typography variant="caption" component="div" sx={{ ...CODE, mb: 1 }}>
           {reference.aliases
             .map((alias) => {
               const preset = Object.entries(alias.preset)
@@ -107,13 +109,13 @@ export default function ActionReference({ reference, onInsert }) {
         <Typography variant="subtitle2">Built-in functions</Typography>
         <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.5, my: 0.5 }}>
           {reference.builtins.map((name) => (
-            <Chip key={name} size="small" label={`${name}()`} sx={MONO} />
+            <Chip key={name} size="small" label={`${name}()`} sx={CODE} />
           ))}
         </Box>
         {Object.entries(reference.methods).map(([kind, names]) => (
           <Typography key={kind} variant="caption" component="div" sx={{ mt: 0.5 }}>
             <strong>{kind} methods:</strong>{' '}
-            <Box component="span" sx={MONO}>
+            <Box component="span" sx={CODE}>
               {names.join(', ')}
             </Box>
           </Typography>

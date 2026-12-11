@@ -1,29 +1,34 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import AddIcon from '@mui/icons-material/Add'
-import ContentCopyIcon from '@mui/icons-material/ContentCopy'
-import DeleteIcon from '@mui/icons-material/Delete'
-import MenuBookIcon from '@mui/icons-material/MenuBook'
-import PlayArrowIcon from '@mui/icons-material/PlayArrow'
-import RuleIcon from '@mui/icons-material/Rule'
-import SaveIcon from '@mui/icons-material/Save'
-import Alert from '@mui/material/Alert'
+import AddRounded from '@mui/icons-material/AddRounded'
+import CheckCircleRounded from '@mui/icons-material/CheckCircleRounded'
+import CodeRounded from '@mui/icons-material/CodeRounded'
+import ContentCopyOutlined from '@mui/icons-material/ContentCopyOutlined'
+import DeleteOutlineRounded from '@mui/icons-material/DeleteOutlineRounded'
+import ErrorOutlineRounded from '@mui/icons-material/ErrorOutlineRounded'
+import MenuBookRounded from '@mui/icons-material/MenuBookRounded'
+import PlayArrowRounded from '@mui/icons-material/PlayArrowRounded'
+import RuleRounded from '@mui/icons-material/RuleRounded'
+import SaveRounded from '@mui/icons-material/SaveRounded'
+import SearchRounded from '@mui/icons-material/SearchRounded'
+import CloseRounded from '@mui/icons-material/CloseRounded'
 import Box from '@mui/material/Box'
 import Button from '@mui/material/Button'
-import Chip from '@mui/material/Chip'
+import CircularProgress from '@mui/material/CircularProgress'
 import Dialog from '@mui/material/Dialog'
 import DialogActions from '@mui/material/DialogActions'
 import DialogContent from '@mui/material/DialogContent'
 import DialogTitle from '@mui/material/DialogTitle'
 import Drawer from '@mui/material/Drawer'
+import IconButton from '@mui/material/IconButton'
+import InputAdornment from '@mui/material/InputAdornment'
 import Link from '@mui/material/Link'
 import List from '@mui/material/List'
 import ListItemButton from '@mui/material/ListItemButton'
-import ListItemText from '@mui/material/ListItemText'
 import ListSubheader from '@mui/material/ListSubheader'
 import MenuItem from '@mui/material/MenuItem'
 import Paper from '@mui/material/Paper'
-import Stack from '@mui/material/Stack'
 import TextField from '@mui/material/TextField'
+import Tooltip from '@mui/material/Tooltip'
 import Typography from '@mui/material/Typography'
 
 import {
@@ -34,8 +39,11 @@ import {
   saveScript,
   validateScript,
 } from '../api.js'
+import { MONO, paletteColor } from '../theme.jsx'
 import ActionReference from './ActionReference.jsx'
 import CodeEditor from './CodeEditor.jsx'
+import EmptyState from './EmptyState.jsx'
+import PageHeader from './PageHeader.jsx'
 import RunDialog from './RunDialog.jsx'
 
 export const FORMATS = {
@@ -69,32 +77,88 @@ function slug(text) {
     .slice(0, 56)
 }
 
+const BADGES = { dsl: 'PY', json: 'JSON', xml: 'XML', csv: 'CSV', tsv: 'TSV' }
+
+function FormatBadge({ format }) {
+  return (
+    <Box
+      component="span"
+      sx={{
+        px: 0.75,
+        py: 0.1,
+        borderRadius: '6px',
+        fontSize: 10.5,
+        fontWeight: 700,
+        letterSpacing: '0.04em',
+        color: 'text.secondary',
+        border: 1,
+        borderColor: 'divider',
+        flexShrink: 0,
+      }}
+    >
+      {BADGES[format] ?? format}
+    </Box>
+  )
+}
+
+// The compile result under the editor: checking, the workflows found, or the problem.
 function Problems({ check, onGoto }) {
   if (!check) return null
+  const base = {
+    display: 'flex',
+    alignItems: 'flex-start',
+    gap: 1,
+    px: 1.5,
+    py: 1,
+    borderRadius: '10px',
+    fontSize: 13.5,
+    border: 1,
+  }
   if (check.pending) {
-    return <Typography variant="body2" color="text.secondary">Checking…</Typography>
+    return (
+      <Box sx={{ ...base, borderColor: 'divider', color: 'text.secondary' }}>
+        <CircularProgress size={14} sx={{ mt: 0.25 }} />
+        Checking…
+      </Box>
+    )
   }
   if (check.error) {
     return (
-      <Alert severity="error" sx={{ whiteSpace: 'pre-wrap' }}>
-        {check.error}
+      <Box
+        role="alert"
+        sx={(theme) => ({
+          ...base,
+          borderColor: theme.alpha(paletteColor(theme, 'status.failed'), 0.4),
+          bgcolor: theme.alpha(paletteColor(theme, 'status.failed'), 0.08),
+        })}
+      >
+        <ErrorOutlineRounded sx={(theme) => ({ fontSize: 18, mt: 0.1, color: paletteColor(theme, 'status.failed') })} />
+        <Box sx={{ flex: 1, minWidth: 0, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', fontFamily: MONO, fontSize: 12.5 }}>
+          {check.error}
+        </Box>
         {check.line ? (
-          <>
-            {' '}
-            <Link component="button" variant="body2" onClick={() => onGoto(check.line, check.column)}>
-              Go to line {check.line}
-            </Link>
-          </>
+          <Link component="button" variant="body2" onClick={() => onGoto(check.line, check.column)} sx={{ flexShrink: 0, fontWeight: 600 }}>
+            Go to line {check.line}
+          </Link>
         ) : null}
-      </Alert>
+      </Box>
     )
   }
   const workflows = check.workflows ?? []
   return (
-    <Alert severity="success">
-      {workflows.length === 1 ? '1 workflow' : `${workflows.length} workflows`}:{' '}
-      {workflows.map((wf) => `${wf.env}/${wf.name} (${wf.steps} steps)`).join(', ')}
-    </Alert>
+    <Box
+      sx={(theme) => ({
+        ...base,
+        borderColor: theme.alpha(paletteColor(theme, 'status.passed'), 0.35),
+        bgcolor: theme.alpha(paletteColor(theme, 'status.passed'), 0.07),
+      })}
+    >
+      <CheckCircleRounded sx={(theme) => ({ fontSize: 18, mt: 0.1, color: paletteColor(theme, 'status.passed') })} />
+      <span>
+        {workflows.length === 1 ? '1 workflow' : `${workflows.length} workflows`}:{' '}
+        {workflows.map((wf) => `${wf.env}/${wf.name} (${wf.steps} steps)`).join(', ')}
+      </span>
+    </Box>
   )
 }
 
@@ -255,174 +319,222 @@ export default function ScriptsView({ config, selectedId, onSelect, onQueued, on
       key={item.id}
       selected={item.id === selectedId}
       onClick={() => guard() && onSelect(item.id)}
-      dense
+      sx={{ alignItems: 'flex-start', gap: 1, py: 1, mb: 0.5 }}
     >
-      <ListItemText
-        primary={item.editable ? item.id : item.id.replace(/^catalog\//, '')}
-        secondary={
-          item.error
+      <Box sx={{ flex: 1, minWidth: 0 }}>
+        <Typography sx={{ fontFamily: MONO, fontSize: 13, fontWeight: 600 }} noWrap>
+          {item.editable ? item.id : item.id.replace(/^catalog\//, '')}
+        </Typography>
+        <Typography
+          variant="caption"
+          component="div"
+          noWrap
+          sx={(theme) => ({ color: item.error ? paletteColor(theme, 'status.failed') : 'text.secondary' })}
+        >
+          {item.error
             ? `problem: ${item.error}`
-            : item.workflows.map((wf) => `${wf.env}/${wf.name}`).join(', ') || 'no workflows'
-        }
-        slotProps={{
-          primary: { sx: { fontFamily: 'ui-monospace, Menlo, Consolas, monospace', fontSize: 13 } },
-          secondary: { sx: { color: item.error ? 'error.main' : undefined }, noWrap: true },
-        }}
-      />
+            : item.workflows.map((wf) => `${wf.env}/${wf.name}`).join(', ') || 'no workflows'}
+        </Typography>
+      </Box>
+      <FormatBadge format={item.format} />
     </ListItemButton>
   )
 
+  const groupTitle = (title) => (
+    <ListSubheader
+      disableSticky
+      sx={{ bgcolor: 'transparent', lineHeight: 2.6, fontSize: 11.5, fontWeight: 700, letterSpacing: '0.06em', textTransform: 'uppercase', px: 1 }}
+    >
+      {title}
+    </ListSubheader>
+  )
+
   return (
-    <Box sx={{ display: 'grid', gap: 2, gridTemplateColumns: { xs: '1fr', md: '300px 1fr' } }}>
-      <Paper variant="outlined" sx={{ alignSelf: 'start' }}>
-        <Box sx={{ p: 1.5, display: 'flex', gap: 1 }}>
-          <TextField
-            size="small"
-            placeholder="Search scripts"
-            value={query}
-            onChange={(event) => setQuery(event.target.value)}
-            slotProps={{ htmlInput: { 'aria-label': 'search scripts' } }}
-            sx={{ flex: 1 }}
-          />
-          {editable && (
-            <Button
-              variant="contained"
-              startIcon={<AddIcon />}
-              onClick={() => guard() && onSelect('new')}
-            >
-              New
+    <>
+      <PageHeader
+        title="Scripts"
+        subtitle={
+          editable
+            ? 'Write, check and run workflows in any format. Scripts are Python-like by default, and the Reference lists every action.'
+            : 'Read and run the catalog\'s workflows. This service is read-only: set NAUTO_SCRIPTS_DIR to create and edit scripts here.'
+        }
+        actions={
+          editable && (
+            <Button variant="contained" startIcon={<AddRounded />} onClick={() => guard() && onSelect('new')}>
+              New script
             </Button>
-          )}
-        </Box>
-        <List dense sx={{ maxHeight: 640, overflow: 'auto', pt: 0 }}>
-          {editable && <ListSubheader>My scripts</ListSubheader>}
-          {editable && groups.mine.map(listItem)}
-          {editable && scripts && groups.mine.length === 0 && (
-            <Typography variant="body2" color="text.secondary" sx={{ px: 2, pb: 1 }}>
-              None yet: start one with New.
-            </Typography>
-          )}
-          <ListSubheader>Catalog (read-only)</ListSubheader>
-          {groups.catalog.map(listItem)}
-        </List>
-      </Paper>
-
-      {script ? (
-        <Paper variant="outlined" sx={{ p: 2 }}>
-          <Stack direction="row" spacing={1} sx={{ mb: 2, flexWrap: 'wrap', alignItems: 'center', rowGap: 1 }}>
+          )
+        }
+      />
+      <Box sx={{ display: 'grid', gap: 2, gridTemplateColumns: { xs: '1fr', md: '300px minmax(0, 1fr)' }, alignItems: 'start' }}>
+        <Paper variant="outlined" sx={{ borderRadius: '14px', overflow: 'hidden' }}>
+          <Box sx={{ p: 1.5, borderBottom: 1, borderColor: 'divider' }}>
             <TextField
               size="small"
-              label="Script name"
-              value={name}
-              onChange={(event) => setName(event.target.value)}
-              disabled={!script.isNew}
-              error={script.isNew && name !== '' && !NAME.test(name)}
-              helperText={script.isNew ? 'lowercase, digits, - and _' : ' '}
-              sx={{ width: 240 }}
+              fullWidth
+              placeholder="Search scripts"
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+              slotProps={{
+                htmlInput: { 'aria-label': 'search scripts' },
+                input: {
+                  startAdornment: (
+                    <InputAdornment position="start">
+                      <SearchRounded fontSize="small" />
+                    </InputAdornment>
+                  ),
+                },
+              }}
             />
-            <TextField
-              size="small"
-              select
-              label="Format"
-              value={format}
-              disabled={readOnly}
-              onChange={(event) => {
-                const next = event.target.value
-                if (source === TEMPLATES[format]) setSource(TEMPLATES[next])
-                setFormat(next)
-              }}
-              helperText=" "
-              sx={{ width: 200 }}
-            >
-              {Object.entries(FORMATS).map(([value, label]) => (
-                <MenuItem key={value} value={value}>
-                  {label}
-                </MenuItem>
-              ))}
-            </TextField>
-            <Box sx={{ flex: 1 }} />
-            {!script.editable && <Chip label="read-only catalog script" size="small" sx={{ mb: 2.5 }} />}
-            {dirty && <Chip label="unsaved" color="warning" size="small" sx={{ mb: 2.5 }} />}
-          </Stack>
-
-          <CodeEditor
-            ref={editor}
-            value={source}
-            onChange={setSource}
-            readOnly={readOnly}
-            errorLine={check?.error ? check.line : null}
-          />
-
-          <Box sx={{ mt: 1.5 }}>
-            <Problems check={check} onGoto={(line, column) => editor.current?.focusLine(line, column)} />
           </Box>
+          <List dense sx={{ maxHeight: 640, overflow: 'auto', px: 1, py: 0.5 }}>
+            {editable && groupTitle('My scripts')}
+            {editable && groups.mine.map(listItem)}
+            {editable && scripts && groups.mine.length === 0 && (
+              <Typography variant="body2" color="text.secondary" sx={{ px: 1, pb: 1 }}>
+                None yet: start one with New script.
+              </Typography>
+            )}
+            {groupTitle('Catalog (read-only)')}
+            {groups.catalog.map(listItem)}
+          </List>
+        </Paper>
 
-          <Stack direction="row" spacing={1} sx={{ mt: 2, flexWrap: 'wrap', rowGap: 1 }}>
-            {!readOnly && (
-              <Button variant="contained" startIcon={<SaveIcon />} disabled={busy || (!dirty && !script.isNew)} onClick={save}>
-                Save
+        {script ? (
+          <Paper variant="outlined" sx={{ borderRadius: '14px', overflow: 'hidden', minWidth: 0 }}>
+            <Box sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 1.5, px: 2, py: 1.5, borderBottom: 1, borderColor: 'divider' }}>
+              <TextField
+                size="small"
+                label="Script name"
+                value={name}
+                onChange={(event) => setName(event.target.value)}
+                disabled={!script.isNew}
+                error={script.isNew && name !== '' && !NAME.test(name)}
+                sx={{ width: 220 }}
+                slotProps={{ htmlInput: { style: { fontFamily: MONO, fontSize: 13.5 } } }}
+              />
+              <TextField
+                size="small"
+                select
+                label="Format"
+                value={format}
+                disabled={readOnly}
+                onChange={(event) => {
+                  const next = event.target.value
+                  if (source === TEMPLATES[format]) setSource(TEMPLATES[next])
+                  setFormat(next)
+                }}
+                sx={{ width: 190 }}
+              >
+                {Object.entries(FORMATS).map(([value, label]) => (
+                  <MenuItem key={value} value={value}>
+                    {label}
+                  </MenuItem>
+                ))}
+              </TextField>
+              {!script.editable && (
+                <Box component="span" sx={{ fontSize: 12.5, fontWeight: 600, color: 'text.secondary', px: 1, py: 0.25, borderRadius: 999, bgcolor: 'surface.sunken', border: 1, borderColor: 'divider' }}>
+                  read-only catalog script
+                </Box>
+              )}
+              {dirty && (
+                <Box
+                  component="span"
+                  sx={(theme) => ({ fontSize: 12.5, fontWeight: 600, px: 1, py: 0.25, borderRadius: 999, color: 'text.primary', bgcolor: theme.alpha(theme.vars.palette.warning.main, 0.18), border: 1, borderColor: theme.alpha(theme.vars.palette.warning.main, 0.45) })}
+                >
+                  unsaved
+                </Box>
+              )}
+              <Box sx={{ flex: 1 }} />
+              <Button startIcon={<MenuBookRounded />} onClick={() => setShowReference(true)}>
+                Reference
               </Button>
-            )}
-            <Button
-              variant="contained"
-              color="secondary"
-              startIcon={<PlayArrowIcon />}
-              disabled={busy || !runnable || Boolean(check?.error)}
-              onClick={() => setRunning(true)}
+            </Box>
+
+            <Box sx={{ p: 2, display: 'grid', gap: 1.5 }}>
+              <CodeEditor
+                ref={editor}
+                value={source}
+                onChange={setSource}
+                readOnly={readOnly}
+                errorLine={check?.error ? check.line : null}
+              />
+              <Problems check={check} onGoto={(line, column) => editor.current?.focusLine(line, column)} />
+            </Box>
+
+            <Box sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 1, px: 2, py: 1.5, borderTop: 1, borderColor: 'divider', bgcolor: 'surface.sunken' }}>
+              {!readOnly && (
+                <Button variant="outlined" startIcon={<SaveRounded />} disabled={busy || (!dirty && !script.isNew)} onClick={save}>
+                  Save
+                </Button>
+              )}
+              <Button
+                variant="contained"
+                startIcon={<PlayArrowRounded />}
+                disabled={busy || !runnable || Boolean(check?.error)}
+                onClick={() => setRunning(true)}
+              >
+                Run
+              </Button>
+              <Button
+                startIcon={<RuleRounded />}
+                onClick={async () => {
+                  try {
+                    const result = await validateScript({ format, source, name: NAME.test(name) ? name : 'script' })
+                    setCheck({ workflows: result.workflows })
+                  } catch (error) {
+                    setCheck({ error: error.message, line: error.details?.line, column: error.details?.column })
+                  }
+                }}
+              >
+                Validate
+              </Button>
+              <Box sx={{ flex: 1 }} />
+              {editable && !script.isNew && (
+                <Button startIcon={<ContentCopyOutlined />} onClick={duplicate}>
+                  Duplicate
+                </Button>
+              )}
+              {!readOnly && !script.isNew && (
+                <Button color="error" startIcon={<DeleteOutlineRounded />} disabled={busy} onClick={() => setConfirmDelete(true)}>
+                  Delete
+                </Button>
+              )}
+            </Box>
+          </Paper>
+        ) : (
+          <Paper variant="outlined" sx={{ borderRadius: '14px' }}>
+            <EmptyState
+              icon={CodeRounded}
+              title={editable ? 'Pick a script, or start a new one' : 'Pick a script to read or run it'}
+              actions={
+                editable && (
+                  <Button variant="outlined" startIcon={<AddRounded />} onClick={() => onSelect('new')}>
+                    Start a script
+                  </Button>
+                )
+              }
             >
-              Run
-            </Button>
-            <Button
-              startIcon={<RuleIcon />}
-              onClick={async () => {
-                try {
-                  const result = await validateScript({ format, source, name: NAME.test(name) ? name : 'script' })
-                  setCheck({ workflows: result.workflows })
-                } catch (error) {
-                  setCheck({ error: error.message, line: error.details?.line, column: error.details?.column })
-                }
-              }}
-            >
-              Validate
-            </Button>
-            <Button startIcon={<MenuBookIcon />} onClick={() => setShowReference(true)}>
-              Reference
-            </Button>
-            {editable && !script.isNew && (
-              <Button startIcon={<ContentCopyIcon />} onClick={duplicate}>
-                Duplicate
-              </Button>
-            )}
-            <Box sx={{ flex: 1 }} />
-            {!readOnly && !script.isNew && (
-              <Button color="error" startIcon={<DeleteIcon />} disabled={busy} onClick={() => setConfirmDelete(true)}>
-                Delete
-              </Button>
-            )}
-          </Stack>
-          {!editable && (
-            <Typography variant="caption" color="text.secondary" component="div" sx={{ mt: 1 }}>
-              This service is read-only: set NAUTO_SCRIPTS_DIR to create and edit scripts here.
-            </Typography>
-          )}
-        </Paper>
-      ) : (
-        <Paper variant="outlined" sx={{ p: 4, color: 'text.secondary' }}>
-          <Typography variant="h6" gutterBottom>
-            Scripts
-          </Typography>
-          <Typography variant="body2">
-            Pick a script on the left to read or run it
-            {editable ? ', or start a new one. Scripts are Python-like by default; see the Reference for every action.' : '.'}
-          </Typography>
-        </Paper>
-      )}
+              Scripts describe browser steps: goto, click, fill, assert_text and 36 more. Use variables,
+              loops and functions to generate them, and ${'{'}name{'}'} placeholders for values that
+              only exist when the script runs.
+            </EmptyState>
+          </Paper>
+        )}
+      </Box>
 
       <Drawer anchor="right" open={showReference} onClose={() => setShowReference(false)}>
-        <Box sx={{ width: { xs: 340, sm: 460 }, p: 2 }} role="region" aria-label="action reference">
-          <Typography variant="h6" gutterBottom>
-            Reference
-          </Typography>
+        <Box sx={{ width: { xs: 340, sm: 480 }, p: 2.5 }} role="region" aria-label="action reference">
+          <Box sx={{ display: 'flex', alignItems: 'center', mb: 2 }}>
+            <Typography variant="h6" sx={{ flex: 1 }}>
+              Reference
+            </Typography>
+            <Tooltip title="Close">
+              <IconButton aria-label="close reference" onClick={() => setShowReference(false)}>
+                <CloseRounded />
+              </IconButton>
+            </Tooltip>
+          </Box>
           <ActionReference
             reference={reference}
             onInsert={
@@ -455,18 +567,18 @@ export default function ScriptsView({ config, selectedId, onSelect, onQueued, on
       <Dialog open={confirmDelete} onClose={() => setConfirmDelete(false)}>
         <DialogTitle>Delete {script?.id}?</DialogTitle>
         <DialogContent>
-          <Typography variant="body2">
+          <Typography variant="body2" color="text.secondary">
             The script file is removed from the library and its workflows from the catalog.
             Running tasks are not affected. This cannot be undone.
           </Typography>
         </DialogContent>
-        <DialogActions>
+        <DialogActions sx={{ px: 3, pb: 2.5 }}>
           <Button onClick={() => setConfirmDelete(false)}>Cancel</Button>
           <Button color="error" variant="contained" onClick={remove}>
             Delete
           </Button>
         </DialogActions>
       </Dialog>
-    </Box>
+    </>
   )
 }

@@ -96,7 +96,7 @@ const bodyOf = (method, path) => {
 test('creates, validates and saves a new Python-like script', async () => {
   render(<App />)
   expect(await screen.findByText('My scripts')).toBeTruthy()
-  fireEvent.click(screen.getByRole('button', { name: 'New' }))
+  fireEvent.click(screen.getByRole('button', { name: 'New script' }))
   await waitFor(() => expect(editor().value).toBe(TEMPLATES.dsl))
   expect(await screen.findByText(/1 workflow: CUSTOM\/script \(3 steps\)/)).toBeTruthy()
 
@@ -111,7 +111,7 @@ test('creates, validates and saves a new Python-like script', async () => {
 test('shows compile errors with their line', async () => {
   validate = () => json({ status: 'error', message: 'script.nauto:2:1: did you mean click?', line: 2, column: 1 }, 400)
   render(<App />)
-  fireEvent.click(await screen.findByRole('button', { name: 'New' }))
+  fireEvent.click(await screen.findByRole('button', { name: 'New script' }))
   expect(await screen.findByText(/did you mean click\?/)).toBeTruthy()
   expect(screen.getByRole('button', { name: 'Go to line 2' })).toBeTruthy()
   expect(screen.getByRole('button', { name: 'Run' }).disabled).toBe(true)
@@ -194,6 +194,6 @@ test('read-only services hide editing', async () => {
   config = { ...CONFIG, editable: false }
   render(<App />)
   expect(await screen.findByText('Catalog (read-only)')).toBeTruthy()
-  expect(screen.queryByRole('button', { name: 'New' })).toBeNull()
+  expect(screen.queryByRole('button', { name: 'New script' })).toBeNull()
   expect(screen.queryByText('My scripts')).toBeNull()
 })

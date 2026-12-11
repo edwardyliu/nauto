@@ -1,24 +1,19 @@
 import { useRef } from 'react'
-import DeleteIcon from '@mui/icons-material/Delete'
-import DeleteSweepIcon from '@mui/icons-material/DeleteSweep'
-import FileDownloadIcon from '@mui/icons-material/FileDownload'
-import FileUploadIcon from '@mui/icons-material/FileUpload'
-import SearchIcon from '@mui/icons-material/Search'
+import DeleteOutlineRounded from '@mui/icons-material/DeleteOutlineRounded'
+import DeleteSweepOutlined from '@mui/icons-material/DeleteSweepOutlined'
+import FileDownloadRounded from '@mui/icons-material/FileDownloadRounded'
+import FileUploadRounded from '@mui/icons-material/FileUploadRounded'
+import SearchRounded from '@mui/icons-material/SearchRounded'
+import Box from '@mui/material/Box'
 import IconButton from '@mui/material/IconButton'
 import InputAdornment from '@mui/material/InputAdornment'
 import TextField from '@mui/material/TextField'
-import Toolbar from '@mui/material/Toolbar'
 import Tooltip from '@mui/material/Tooltip'
 import Typography from '@mui/material/Typography'
-import { alpha } from '@mui/material/styles'
-
-import AddOrderDialog from './AddOrderDialog.jsx'
 
 export default function TableToolbar({
-  catalog,
   filter,
   numSelected,
-  onAdd,
   onClear,
   onDeleteSelected,
   onExport,
@@ -31,31 +26,55 @@ export default function TableToolbar({
   const highlighted = numSelected > 0
 
   return (
-    <Toolbar
+    <Box
       sx={(theme) => ({
+        display: 'flex',
+        alignItems: 'center',
         gap: 1,
-        bgcolor: highlighted ? alpha(theme.palette.secondary.main, 0.12) : 'transparent',
+        px: 2,
+        py: 1.5,
+        minHeight: 64,
+        borderBottom: 1,
+        borderColor: 'divider',
+        bgcolor: highlighted ? theme.alpha(theme.vars.palette.primary.main, 0.08) : 'transparent',
       })}
     >
-      <AddOrderDialog catalog={catalog} onAdd={onAdd} />
-      <Typography variant={highlighted ? 'subtitle1' : 'h6'} sx={{ flex: '1 1 100%' }}>
-        {highlighted ? `${numSelected} selected` : 'Rows to run'}
-      </Typography>
       {highlighted ? (
         <>
+          <Typography variant="subtitle2" sx={{ flex: 1 }}>
+            {numSelected} selected
+          </Typography>
           <Tooltip title="Export selected rows as CSV">
             <IconButton aria-label="export selected rows" onClick={onExportSelected}>
-              <FileDownloadIcon />
+              <FileDownloadRounded />
             </IconButton>
           </Tooltip>
           <Tooltip title="Delete selected rows">
-            <IconButton aria-label="delete selected rows" onClick={onDeleteSelected}>
-              <DeleteIcon />
+            <IconButton aria-label="delete selected rows" color="error" onClick={onDeleteSelected}>
+              <DeleteOutlineRounded />
             </IconButton>
           </Tooltip>
         </>
       ) : (
         <>
+          <TextField
+            size="small"
+            placeholder={`Search ${total} row${total === 1 ? '' : 's'}`}
+            value={filter}
+            onChange={(event) => setFilter(event.target.value)}
+            slotProps={{
+              htmlInput: { 'aria-label': 'search rows' },
+              input: {
+                startAdornment: (
+                  <InputAdornment position="start">
+                    <SearchRounded fontSize="small" />
+                  </InputAdornment>
+                ),
+              },
+            }}
+            sx={{ flex: '0 1 320px' }}
+          />
+          <Box sx={{ flex: 1 }} />
           <input
             ref={fileInput}
             accept=".csv,text/csv"
@@ -68,39 +87,22 @@ export default function TableToolbar({
             }}
           />
           <Tooltip title="Import rows from CSV">
-            <IconButton aria-label="import csv" color="primary" onClick={() => fileInput.current.click()}>
-              <FileUploadIcon />
+            <IconButton aria-label="import csv" onClick={() => fileInput.current.click()}>
+              <FileUploadRounded />
             </IconButton>
           </Tooltip>
           <Tooltip title="Export rows as CSV">
-            <IconButton aria-label="export csv" color="primary" onClick={onExport}>
-              <FileDownloadIcon />
+            <IconButton aria-label="export csv" onClick={onExport}>
+              <FileDownloadRounded />
             </IconButton>
           </Tooltip>
           <Tooltip title="Remove all rows">
-            <IconButton aria-label="clear rows" color="secondary" onClick={onClear}>
-              <DeleteSweepIcon />
+            <IconButton aria-label="clear rows" onClick={onClear}>
+              <DeleteSweepOutlined />
             </IconButton>
           </Tooltip>
-          <TextField
-            size="small"
-            placeholder={`Search ${total} rows`}
-            value={filter}
-            onChange={(event) => setFilter(event.target.value)}
-            slotProps={{
-              htmlInput: { 'aria-label': 'search rows' },
-              input: {
-                startAdornment: (
-                  <InputAdornment position="start">
-                    <SearchIcon fontSize="small" />
-                  </InputAdornment>
-                ),
-              },
-            }}
-            sx={{ minWidth: 220 }}
-          />
         </>
       )}
-    </Toolbar>
+    </Box>
   )
 }

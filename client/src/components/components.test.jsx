@@ -3,6 +3,7 @@ import { afterEach, expect, test } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 
 import { parseDataRows } from '../rows.js'
+import { AppTheme } from '../theme.jsx'
 import { formatDuration } from '../status.js'
 import CodeEditor from './CodeEditor.jsx'
 import { describe as describeEvent } from './LogViewer.jsx'
@@ -19,7 +20,11 @@ function caretAtEnd(element) {
 }
 
 test('the editor indents like a Python editor', async () => {
-  render(<Editor initial="if ok:" />)
+  render(
+    <AppTheme>
+      <Editor initial="if ok:" />
+    </AppTheme>,
+  )
   const area = screen.getByLabelText('script source')
   caretAtEnd(area)
   fireEvent.keyDown(area, { key: 'Enter' })
