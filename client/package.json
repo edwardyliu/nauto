@@ -1,0 +1,33 @@
+{
+  "name": "nauto-ui",
+  "version": "2.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Web UI for the nauto job service: build a table of users and catalog workflows, then queue it.",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@emotion/react": "^11.14.0",
+    "@emotion/styled": "^11.14.1",
+    "@mui/icons-material": "^9.6.0",
+    "@mui/material": "^9.6.0",
+    "papaparse": "^5.7.1",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "devDependencies": {
+    "@testing-library/dom": "^10.4.2",
+    "@testing-library/react": "^16.3.3",
+    "@vitejs/plugin-react": "^6.3.1",
+    "happy-dom": "^21.0.4",
+    "vite": "^8.4.2",
+    "vitest": "^5.1.2"
+  },
+  "engines": {
+    "node": ">=22.12"
+  }
+}

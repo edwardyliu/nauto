@@ -1,0 +1,23 @@
+# Keep Chromium's own sandbox on inside the worker containers (defence in depth for
+# workers that browse untrusted sites). Use together with compose.yaml:
+#
+#   docker compose -f compose.yaml -f compose.sandbox.yaml up -d
+#
+# Requires docker/seccomp_profile.json: Playwright's seccomp profile, which is Docker's
+# default profile plus the user-namespace syscalls Chromium's sandbox needs. Download
+# steps are in README.md ("Running untrusted content").
+#
+# SYS_CHROOT only stays in the capability *bounding* set: the worker runs as a non-root
+# user with no-new-privileges, so it has no effective capabilities in the container
+# (CapEff is 0); Chromium uses chroot only inside the user namespace it creates for its
+# renderers. Verified on Docker Desktop 29.10: renderers run in nested PID namespaces
+# with an extra seccomp-bpf filter, and every other hardening option stays in force.
+services:
+  worker:
+    environment:
+      NAUTO_CHROMIUM_SANDBOX: "true"
+    cap_add:
+      - SYS_CHROOT
+    security_opt:
+      - no-new-privileges:true
+      - seccomp=docker/seccomp_profile.json

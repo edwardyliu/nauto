@@ -1,0 +1,352 @@
+"""The runner: schedules jobs onto browser pods and collects results.
+
+Concurrency model
+-----------------
+One asyncio event loop drives everything. ``concurrency`` worker coroutines pull jobs
+from a shared iterator (memory stays flat however many jobs there are), lease capacity
+from the :class:`~nauto.engine.pool.BrowserPool`, open an isolated context, run the job's
+workflows in order and close the context in a ``finally`` block. Browser work is I/O
+bound (IPC with the browser processes), so one Python process drives many contexts;
+scale further by running more worker processes or containers.
+
+Failure handling
+----------------
+* Step failures are recorded by the executor and never escape.
+* A job exceeding ``job_timeout`` is cancelled; its running step is marked failed.
+* Infrastructure failures (browser launch failure, browser crash, context creation
+  failure) are retried up to ``job_retries`` times on a healthy pod.
+* ``fail_fast`` stops *starting* jobs after the first failure; jobs that never started
+  are reported as ``skipped``.
+* Cancelling the run (Ctrl+C) cancels in-flight jobs; every context and browser is still
+  closed on the way out.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import logging
+import time
+from collections.abc import AsyncGenerator, AsyncIterator, Iterable, Sequence
+from datetime import UTC, datetime
+from types import TracebackType
+from typing import Any, Final, Self
+
+from nauto.config import RunnerConfig
+from nauto.engine.artifacts import ArtifactStore
+from nauto.engine.backend import Backend, Session
+from nauto.engine.executor import Executor, JobState, WorkflowRecorder, describe_error
+from nauto.engine.network import NetworkGuard
+from nauto.engine.pool import BrowserPool, Lease
+from nauto.engine.redact import Redactor
+from nauto.errors import BrowserCrashedError, BrowserLaunchError
+from nauto.ir import Workflow
+from nauto.jobs import Job
+from nauto.results import JobResult, RunReport, Status, WorkflowResult
+
+__all__ = ["Runner"]
+
+logger = logging.getLogger("nauto.runner")
+
+_SESSION_CLOSE_TIMEOUT: Final = 10.0
+
+
+def _now() -> datetime:
+    return datetime.now(UTC)
+
+
+def _as_job(item: Job | Workflow) -> Job:
+    return item if isinstance(item, Job) else Job.of(item)
+
+
+class Runner:
+    """Runs jobs in parallel on a pool of browser pods.
+
+    Use as an async context manager so browsers are always cleaned up::
+
+        async with Runner(RunnerConfig(concurrency=8)) as runner:
+            report = await runner.run(jobs)
+    """
+
+    def __init__(
+        self,
+        config: RunnerConfig | None = None,
+        *,
+        backend: Backend[Any] | None = None,
+    ) -> None:
+        self.config = config or RunnerConfig()
+        if backend is None:
+            from nauto.engine.playwright_backend import PlaywrightBackend
+
+            backend = PlaywrightBackend(self.config)
+        self._backend: Backend[Any] = backend
+        self._executor = Executor(self.config, NetworkGuard(self.config.network))
+        self._pool: BrowserPool[Any] | None = None
+
+    # ------------------------------------------------------------ lifecycle
+    async def __aenter__(self) -> Self:
+        await self.start()
+        return self
+
+    async def __aexit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc: BaseException | None,
+        traceback: TracebackType | None,
+    ) -> None:
+        await self.close()
+
+    @property
+    def pool(self) -> BrowserPool[Any] | None:
+        """The pod pool while the runner is started (exposes ``stats``)."""
+        return self._pool
+
+    async def start(self) -> None:
+        """Start the browser backend. Pods themselves launch lazily."""
+        if self._pool is not None:
+            return
+        await self._backend.start()
+        self._pool = BrowserPool(
+            self._backend.launch,
+            pods=self.config.pod_count,
+            contexts_per_pod=self.config.contexts_per_pod,
+            recycle_after=self.config.recycle_after,
+        )
+
+    async def close(self) -> None:
+        """Close every browser and stop the backend (idempotent)."""
+        pool, self._pool = self._pool, None
+        try:
+            if pool is not None:
+                await pool.close()
+        finally:
+            await self._backend.stop()
+
+    # ------------------------------------------------------------ running
+    async def run(self, jobs: Iterable[Job | Workflow], *, fail_fast: bool = False) -> RunReport:
+        """Run ``jobs`` (workflows are wrapped in single-workflow jobs) and wait for all.
+
+        Results are returned in input order. Starts and closes the runner if needed.
+        """
+        job_list = [_as_job(item) for item in jobs]
+        started, clock = _now(), time.perf_counter()
+        results: list[JobResult | None] = [None] * len(job_list)
+        async with (
+            self._started(),
+            contextlib.aclosing(self._stream(job_list, fail_fast)) as stream,
+        ):
+            async for index, result in stream:
+                results[index] = result
+        return RunReport(
+            started_at=started,
+            finished_at=_now(),
+            duration_ms=round((time.perf_counter() - clock) * 1000, 1),
+            jobs=tuple(result for result in results if result is not None),
+        )
+
+    async def stream(
+        self, jobs: Iterable[Job | Workflow], *, fail_fast: bool = False
+    ) -> AsyncIterator[JobResult]:
+        """Yield results as jobs finish (completion order). The runner must be started.
+
+        Wrap in :func:`contextlib.aclosing` if you may stop iterating early, so in-flight
+        jobs are cancelled and cleaned up promptly.
+        """
+        if self._pool is None:
+            raise RuntimeError("start the runner first (use 'async with Runner(...)')")
+        job_list = [_as_job(item) for item in jobs]
+        async with contextlib.aclosing(self._stream(job_list, fail_fast)) as stream:
+            async for _, result in stream:
+                yield result
+
+    @contextlib.asynccontextmanager
+    async def _started(self) -> AsyncIterator[None]:
+        if self._pool is not None:
+            yield
+            return
+        await self.start()
+        try:
+            yield
+        finally:
+            await self.close()
+
+    async def _stream(
+        self, jobs: Sequence[Job], fail_fast: bool
+    ) -> AsyncGenerator[tuple[int, JobResult]]:
+        if not jobs:
+            return
+        queue: asyncio.Queue[tuple[int, JobResult]] = asyncio.Queue()
+        pending = iter(enumerate(jobs))
+        stop = asyncio.Event()
+
+        async def worker() -> None:
+            for index, job in pending:  # shared iterator: each job is taken exactly once
+                if stop.is_set():
+                    result = self._skipped(job, "not started: an earlier job failed (fail-fast)")
+                else:
+                    result = await self.run_job(job)
+                    if fail_fast and not result.ok:
+                        stop.set()
+                queue.put_nowait((index, result))
+
+        workers = {
+            asyncio.create_task(worker(), name=f"nauto-worker-{n}")
+            for n in range(min(self.config.concurrency, len(jobs)))
+        }
+        remaining = len(jobs)
+        try:
+            while remaining:
+                getter = asyncio.ensure_future(queue.get())
+                done, _ = await asyncio.wait(
+                    {getter, *workers}, return_when=asyncio.FIRST_COMPLETED
+                )
+                for task in done - {getter}:
+                    workers.discard(task)
+                    error = task.exception()
+                    if error is not None:  # a bug in nauto, not a job failure
+                        getter.cancel()
+                        raise error
+                if getter in done:
+                    remaining -= 1
+                    yield getter.result()
+                else:
+                    getter.cancel()
+        finally:
+            for task in workers:
+                task.cancel()
+            await asyncio.gather(*workers, return_exceptions=True)
+
+    async def run_job(self, job: Job) -> JobResult:
+        """Run one job, retrying infrastructure failures. Never raises for job failures."""
+        if self._pool is None:
+            raise RuntimeError("start the runner first (use 'async with Runner(...)')")
+        started, clock = _now(), time.perf_counter()
+        attempt = 0
+        while True:
+            attempt += 1
+            try:
+                return await self._attempt(job, attempt, started, clock)
+            except (BrowserCrashedError, BrowserLaunchError) as exc:
+                if attempt <= self.config.job_retries:
+                    logger.warning(
+                        "job %s: %s; retrying (%d/%d)",
+                        job.id,
+                        exc,
+                        attempt,
+                        self.config.job_retries,
+                        extra={"nauto": {"job": job.id, "attempt": attempt}},
+                    )
+                    continue
+                return JobResult(
+                    job_id=job.id,
+                    name=job.label,
+                    status=Status.FAILED,
+                    attempts=attempt,
+                    started_at=started,
+                    finished_at=_now(),
+                    duration_ms=round((time.perf_counter() - clock) * 1000, 1),
+                    error=str(exc),
+                )
+
+    async def _attempt(self, job: Job, attempt: int, started: datetime, clock: float) -> JobResult:
+        if self._pool is None:
+            raise RuntimeError("the runner is not started")
+        redact = Redactor(job.secrets.values())
+        async with self._pool.lease() as lease:
+            session = await self._open_session(lease)
+            state = JobState(
+                redact=redact, artifacts=ArtifactStore(self.config.artifacts_dir, job.id)
+            )
+            job_variables = {**job.variables, **job.secrets}
+            recorders: list[WorkflowRecorder] = []
+            interrupted: str | None = None
+            try:
+                async with asyncio.timeout(self.config.job_timeout):
+                    for run in job.runs:
+                        recorder = WorkflowRecorder(run.workflow)
+                        recorders.append(recorder)
+                        await self._executor.run_workflow(
+                            run,
+                            session.driver,
+                            state,
+                            recorder,
+                            job_variables=job_variables,
+                            job_id=job.id,
+                        )
+                        if recorder.failed:
+                            break
+            except TimeoutError:
+                interrupted = f"job timed out after {self.config.job_timeout:g}s"
+            finally:
+                await self._close_session(session)
+            if not lease.browser.is_connected():
+                lease.mark_unhealthy()
+                raise BrowserCrashedError("the browser disconnected while the job was running")
+
+        workflows = [recorder.result(interrupted=interrupted) for recorder in recorders]
+        workflows += [
+            WorkflowResult(name=run.workflow.name, env=run.workflow.env, status=Status.SKIPPED)
+            for run in job.runs[len(recorders) :]
+        ]
+        failed = interrupted is not None or any(w.status is Status.FAILED for w in workflows)
+        secret_names = set(job.secrets)
+        variables = {
+            name: redact(value)
+            for name, value in {**job.variables, **state.carried}.items()
+            if name not in secret_names
+        }
+        result = JobResult(
+            job_id=job.id,
+            name=job.label,
+            status=Status.FAILED if failed else Status.PASSED,
+            attempts=attempt,
+            started_at=started,
+            finished_at=_now(),
+            duration_ms=round((time.perf_counter() - clock) * 1000, 1),
+            workflows=tuple(workflows),
+            outputs=tuple(state.outputs),
+            variables=variables,
+            artifacts=tuple(state.saved),
+            error=interrupted,
+        )
+        logger.info(
+            "job %s %s in %.0f ms",
+            job.label,
+            result.status.value,
+            result.duration_ms,
+            extra={"nauto": {"job": job.id, "status": result.status.value, "attempt": attempt}},
+        )
+        return result
+
+    async def _open_session(self, lease: Lease[Any]) -> Session:
+        try:
+            return await self._backend.open_session(lease.browser)
+        except Exception as exc:
+            lease.mark_unhealthy()
+            raise BrowserCrashedError(
+                f"could not open a browser context: {describe_error(exc)}"
+            ) from exc
+
+    @staticmethod
+    async def _close_session(session: Session) -> None:
+        try:
+            await asyncio.wait_for(asyncio.shield(session.close()), _SESSION_CLOSE_TIMEOUT)
+        except Exception as exc:  # noqa: BLE001 - the browser may already be gone
+            logger.debug("closing a browser context failed: %s", describe_error(exc))
+
+    @staticmethod
+    def _skipped(job: Job, reason: str) -> JobResult:
+        now = _now()
+        return JobResult(
+            job_id=job.id,
+            name=job.label,
+            status=Status.SKIPPED,
+            attempts=0,
+            started_at=now,
+            finished_at=now,
+            workflows=tuple(
+                WorkflowResult(name=run.workflow.name, env=run.workflow.env, status=Status.SKIPPED)
+                for run in job.runs
+            ),
+            error=reason,
+        )

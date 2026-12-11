@@ -1,0 +1,21 @@
+action,target,value,options
+# Browser events, focus, scrolling, navigation history and snapshots, one step per row.
+var,base_url,http://127.0.0.1:8000
+goto,${base_url}/index.html
+click,#to-events
+assert_url,*events.html
+dispatch,#widget,nauto:ping,"init={""detail"": ""42""}"
+assert_text,#custom,ping 42
+focus,#field
+assert_text,#focused,yes
+fill,#field,changed
+dispatch,#field,change
+assert_text,#changed,yes
+scroll,#footer
+assert_visible,#footer
+back
+assert_title,nauto demo
+forward
+snapshot,events-page
+click,#does-not-exist,,timeout=0.5;optional=true
+log,events done

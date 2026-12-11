@@ -1,0 +1,7 @@
+# Normalise text to LF in the repository and working copies on every platform
+# (Dockerfiles, shell snippets and example files must not pick up CRLF).
+* text=auto eol=lf
+
+*.png binary
+*.ico binary
+*.pptx binary

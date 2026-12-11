@@ -1,0 +1,123 @@
+"""Jobs: the unit of parallel work.
+
+A :class:`Job` runs one or more workflows **sequentially in one isolated browser context**
+(shared cookies, storage and page), so a login workflow can be followed by the
+workflows that need the session. Different jobs never share a context and run in
+parallel up to the runner's concurrency.
+
+Variable precedence, lowest to highest: workflow defaults, job variables (and secrets),
+values set at runtime by earlier workflows of the same job (``extract``/``set``/``log``
+with ``into``), then the run's own variables.
+"""
+
+from __future__ import annotations
+
+import re
+import uuid
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass, field
+from typing import Final
+
+from nauto.ir import Workflow
+
+__all__ = ["Job", "WorkflowRun"]
+
+_NAME: Final = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,63}")
+
+
+def _check_variables(kind: str, variables: Mapping[str, str]) -> None:
+    for name, value in variables.items():
+        if not _NAME.fullmatch(name):
+            raise ValueError(f"invalid {kind} name {name!r}")
+        if not isinstance(value, str):
+            raise TypeError(f"{kind} {name!r} must be a string, got {type(value).__name__}")
+
+
+@dataclass(frozen=True, slots=True)
+class WorkflowRun:
+    """One workflow inside a job, with variables specific to this run."""
+
+    workflow: Workflow
+    variables: Mapping[str, str] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        _check_variables("variable", self.variables)
+
+
+@dataclass(frozen=True, slots=True)
+class Job:
+    """Workflows executed in order in one isolated browser context."""
+
+    runs: tuple[WorkflowRun, ...]
+    variables: Mapping[str, str] = field(default_factory=dict)
+    """Variables visible to every workflow of the job."""
+    secrets: Mapping[str, str] = field(default_factory=dict)
+    """Like variables, but values are redacted from outputs, errors and logs."""
+    id: str = field(default_factory=lambda: uuid.uuid4().hex)
+    name: str | None = None
+
+    def __post_init__(self) -> None:
+        if not self.runs:
+            raise ValueError("a job needs at least one workflow")
+        _check_variables("variable", self.variables)
+        _check_variables("secret", self.secrets)
+        if not re.fullmatch(r"[A-Za-z0-9_.-]{1,128}", self.id):
+            raise ValueError(f"invalid job id {self.id!r}")
+
+    @property
+    def label(self) -> str:
+        """Display name: the explicit name or the workflow names joined by ``+``."""
+        return self.name or "+".join(run.workflow.name for run in self.runs)
+
+    @classmethod
+    def of(
+        cls,
+        *workflows: Workflow,
+        variables: Mapping[str, str] | None = None,
+        secrets: Mapping[str, str] | None = None,
+        id: str | None = None,
+        name: str | None = None,
+    ) -> Job:
+        """Build a job that runs ``workflows`` in order with shared ``variables``."""
+        return cls(
+            runs=tuple(WorkflowRun(workflow) for workflow in workflows),
+            variables=dict(variables or {}),
+            secrets=dict(secrets or {}),
+            id=id or uuid.uuid4().hex,
+            name=name,
+        )
+
+    @classmethod
+    def matrix(
+        cls,
+        workflows: Iterable[Workflow],
+        rows: Iterable[Mapping[str, str]],
+        *,
+        chain: bool = False,
+        variables: Mapping[str, str] | None = None,
+        secrets: Mapping[str, str] | None = None,
+    ) -> list[Job]:
+        """Expand workflows x data rows into jobs.
+
+        With ``chain=False`` every (row, workflow) pair is its own job; with
+        ``chain=True`` each row becomes one job running all workflows in order.
+        Row values override ``variables``. With several rows, job names get a
+        ``[row number]`` suffix.
+        """
+        flows = list(workflows)
+        table = list(rows)
+        base = dict(variables or {})
+        numbered = len(table) > 1
+        jobs: list[Job] = []
+        for number, row in enumerate(table, start=1):
+            merged = {**base, **row}
+            suffix = f"[{number}]" if numbered else ""
+            if chain:
+                name = "+".join(flow.name for flow in flows) + suffix
+                jobs.append(cls.of(*flows, variables=merged, secrets=secrets, name=name))
+            else:
+                jobs.extend(
+                    cls.of(flow, variables=merged, secrets=secrets, name=flow.name + suffix)
+                    for flow in flows
+                )
+        return jobs

@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Browser events</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <h1>Browser events</h1>
+  <nav><a href="index.html">Home</a></nav>
+  <section>
+    <div id="widget" class="pad">Widget</div>
+    <p>Custom event: <span id="custom" class="out">none</span></p>
+    <label for="field">Field</label>
+    <input id="field" type="text" autocomplete="off">
+    <p>Focused: <span id="focused" class="out">no</span> · Changed: <span id="changed" class="out">no</span></p>
+    <div style="height: 1600px"></div>
+    <p id="footer">End of page</p>
+  </section>
+  <script>
+    const $ = (id) => document.getElementById(id);
+    $("widget").addEventListener("nauto:ping", (event) => {
+      $("custom").textContent = `ping ${event.detail ?? ""}`.trim();
+    });
+    $("field").addEventListener("focus", () => { $("focused").textContent = "yes"; });
+    $("field").addEventListener("change", () => { $("changed").textContent = "yes"; });
+  </script>
+</body>
+</html>

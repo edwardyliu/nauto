@@ -1,0 +1,18 @@
+{
+  "name": "GET SNAP",
+  "env": "DELTA",
+  "steps": [
+    {
+      "action": "goto",
+      "url": "${url}"
+    },
+    {
+      "action": "snapshot"
+    },
+    {
+      "action": "log",
+      "message": "Success!",
+      "into": "_out1"
+    }
+  ]
+}

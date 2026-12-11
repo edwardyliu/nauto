@@ -1,12 +1,14 @@
-nauto.sh
-
-*.log
-*.csv
-
-.*
-
-docs
-__pycache__
-project/client
-project/dashboard
-project/server/tasks/ina/resources
+# Allow-list: only what the image build needs.
+**
+!pyproject.toml
+!uv.lock
+!README.md
+!src/**
+!client/package.json
+!client/package-lock.json
+!client/index.html
+!client/vite.config.js
+!client/public/**
+!client/src/**
+**/__pycache__
+**/*.pyc

@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Explicit and condition-based waits: element states, network idle and URL changes. -->
+<workflow name="waits" env="DEMO">
+  <variables>
+    <var name="base_url">http://127.0.0.1:8000</var>
+  </variables>
+
+  <goto url="${base_url}/waits.html" wait_until="domcontentloaded"/>
+  <wait_for selector="#late" state="visible" timeout="5"/>
+  <wait_for selector="#spinner" state="detached"/>
+
+  <click selector="#load"/>
+  <wait_for_load_state state="networkidle"/>
+  <assert_text selector="#data">loaded</assert_text>
+  <assert_count selector="li.item" count="3"/>
+  <extract selector="li.item" into="items" all="true" separator=", "/>
+  <log>items: ${items}</log>
+
+  <click selector="#go"/>
+  <wait_for_url url="*?step=2"/>
+  <assert_url url="${base_url}/waits.html?step=2"/>
+
+  <refresh/>
+  <assert_title>Waiting games</assert_title>
+  <sleep seconds="0.2"/>
+</workflow>

@@ -1,0 +1,118 @@
+[project]
+name = "nauto"
+version = "2.0.0"
+description = "Parallel browser automation: a typed workflow engine you can import, plus an opinionated CLI and job service."
+readme = "README.md"
+requires-python = ">=3.11"
+authors = [{ name = "Edward Y. Liu" }]
+keywords = ["browser-automation", "playwright", "ui-testing", "workflow", "dsl"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Framework :: AsyncIO",
+    "Intended Audience :: Developers",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Software Development :: Testing",
+    "Typing :: Typed",
+]
+dependencies = [
+    "defusedxml>=0.7.1",
+    "playwright>=1.66.0",
+    "pydantic>=2.14.4",
+]
+
+[project.optional-dependencies]
+server = [
+    "flask>=3.1.3",
+    "redis>=8.2.0",
+    "rq>=3.1.0",
+    "waitress>=3.0.2",
+]
+
+[project.scripts]
+nauto = "nauto.cli:main"
+
+[dependency-groups]
+dev = [
+    "fakeredis>=2.41.0",
+    "mypy>=2.4.1",
+    "pytest>=9.2.0",
+    "pytest-asyncio>=1.5.0",
+    "ruff>=0.17.7",
+    "types-defusedxml>=0.7.0.20260504",
+    "types-waitress>=3.0.1.20261202",
+]
+
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/nauto"]
+
+[tool.uv]
+default-groups = ["dev"]
+
+# ---------------------------------------------------------------- pytest
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = ["-ra", "--strict-markers", "--strict-config"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+markers = [
+    "integration: drives a real browser against the local demo site",
+]
+filterwarnings = ["error"]
+
+# ---------------------------------------------------------------- mypy
+[tool.mypy]
+python_version = "3.11"
+strict = true
+warn_unreachable = true
+plugins = ["pydantic.mypy"]
+files = ["src", "tests"]
+
+[tool.pydantic-mypy]
+init_forbid_extra = true
+init_typed = false
+warn_required_dynamic_aliases = true
+
+[[tool.mypy.overrides]]
+module = ["tests.*"]
+disallow_untyped_defs = false
+disallow_incomplete_defs = false
+
+# ---------------------------------------------------------------- ruff
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = [
+    "E", "W", "F",  # pycodestyle / pyflakes
+    "I",            # isort
+    "B",            # bugbear
+    "UP",           # pyupgrade
+    "S",            # bandit (security)
+    "SIM",          # simplify
+    "C4",           # comprehensions
+    "RUF",          # ruff-specific
+    "ASYNC",        # async pitfalls
+    "PT",           # pytest style
+    "RET",          # return hygiene
+    "PERF",         # performance anti-patterns
+    "N",            # naming
+    "BLE",          # blind except
+    "T20",          # stray print()
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S101", "S104", "S105", "S106", "S108", "S310", "T20", "ASYNC240"]
+"src/nauto/cli.py" = ["T20"]
+
+[tool.ruff.lint.flake8-pytest-style]
+fixture-parentheses = false
+mark-parentheses = false

@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Mouse playground</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <h1>Mouse playground</h1>
+  <nav><a href="index.html">Home</a></nav>
+  <section>
+    <div id="click-pad" class="pad">Click me</div>
+    <div id="right-pad" class="pad">Right-click me</div>
+    <div id="double-pad" class="pad">Double-click me</div>
+    <div id="hover-pad" class="pad">Hover me</div>
+    <div id="press-pad" class="pad">Press &amp; hold</div>
+    <p>
+      Clicks: <span id="clicks" class="out">0</span> ·
+      Right clicks: <span id="right-clicks" class="out">0</span> ·
+      Double clicks: <span id="double-clicks" class="out">0</span> ·
+      Hovered: <span id="hovered" class="out">no</span> ·
+      Button: <span id="button-state" class="out">up</span> ·
+      Modifiers: <span id="modifiers" class="out">none</span>
+    </p>
+  </section>
+  <section>
+    <p>Drag the blue box (mouse events). Position: <span id="box-pos" class="out">20,20</span></p>
+    <div id="arena"><div id="box"></div></div>
+  </section>
+  <section>
+    <p>HTML5 drag and drop: <span id="dropped" class="out">nothing dropped</span></p>
+    <div id="todo" class="pad">To do <div id="card" draggable="true">Write tests</div></div>
+    <div id="done" class="pad">Done</div>
+  </section>
+  <script>
+    const $ = (id) => document.getElementById(id);
+    const bump = (id) => { $(id).textContent = String(Number($(id).textContent) + 1); };
+    $("click-pad").addEventListener("click", (event) => {
+      bump("clicks");
+      const held = ["shiftKey", "ctrlKey", "altKey", "metaKey"].filter((k) => event[k]).map((k) => k.replace("Key", ""));
+      $("modifiers").textContent = held.length ? held.join("+") : "none";
+    });
+    $("right-pad").addEventListener("contextmenu", (event) => { event.preventDefault(); bump("right-clicks"); });
+    $("double-pad").addEventListener("dblclick", () => bump("double-clicks"));
+    $("hover-pad").addEventListener("mouseenter", () => { $("hovered").textContent = "yes"; });
+    $("press-pad").addEventListener("mousedown", () => { $("button-state").textContent = "down"; });
+    document.addEventListener("mouseup", () => { $("button-state").textContent = "up"; });
+
+    // Mouse-event dragging for the box.
+    const box = $("box");
+    let start = null;
+    box.addEventListener("mousedown", (event) => {
+      start = { x: event.clientX, y: event.clientY, left: box.offsetLeft, top: box.offsetTop };
+    });
+    document.addEventListener("mousemove", (event) => {
+      if (!start) return;
+      box.style.left = `${start.left + event.clientX - start.x}px`;
+      box.style.top = `${start.top + event.clientY - start.y}px`;
+    });
+    document.addEventListener("mouseup", () => {
+      if (!start) return;
+      start = null;
+      $("box-pos").textContent = `${box.offsetLeft},${box.offsetTop}`;
+    });
+
+    // HTML5 drag and drop.
+    $("card").addEventListener("dragstart", (event) => event.dataTransfer.setData("text/plain", event.target.id));
+    $("done").addEventListener("dragover", (event) => event.preventDefault());
+    $("done").addEventListener("drop", (event) => {
+      event.preventDefault();
+      const card = $(event.dataTransfer.getData("text/plain"));
+      $("done").appendChild(card);
+      $("dropped").textContent = `${card.textContent} -> done`;
+    });
+  </script>
+</body>
+</html>

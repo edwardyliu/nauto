@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Sign-up form</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <h1>Sign-up form</h1>
+  <nav><a href="index.html">Home</a></nav>
+  <section>
+    <form id="signup">
+      <label for="name">Name</label>
+      <input id="name" name="name" type="text" autocomplete="off">
+      <label for="email">Email</label>
+      <input id="email" name="email" type="email" autocomplete="off">
+      <label for="password">Password</label>
+      <input id="password" name="password" type="password" autocomplete="off">
+      <label for="country">Country</label>
+      <select id="country" name="country">
+        <option value="">Choose...</option>
+        <option value="ca">Canada</option>
+        <option value="gb">United Kingdom</option>
+        <option value="jp">Japan</option>
+      </select>
+      <label for="bio">Bio</label>
+      <textarea id="bio" name="bio" rows="2"></textarea>
+      <label><input id="agree" name="agree" type="checkbox"> I agree to the terms</label>
+      <button id="submit" type="submit">Sign up</button>
+      <button id="clear-form" type="button">Reset</button>
+    </form>
+    <p>Result: <span id="result" class="out"></span></p>
+    <p>Last key: <span id="last-key" class="out"></span> · Shift held: <span id="shift" class="out">no</span></p>
+  </section>
+  <script>
+    const $ = (id) => document.getElementById(id);
+    $("signup").addEventListener("submit", (event) => {
+      event.preventDefault();
+      const name = $("name").value.trim();
+      if (!$("agree").checked) { $("result").textContent = "Please accept the terms"; return; }
+      const country = $("country").selectedOptions[0]?.textContent ?? "";
+      $("result").textContent = `Welcome, ${name}! (${country})`;
+    });
+    $("clear-form").addEventListener("click", () => { $("signup").reset(); $("result").textContent = ""; });
+    document.addEventListener("keydown", (event) => {
+      $("last-key").textContent = event.key;
+      if (event.key === "Shift") $("shift").textContent = "yes";
+    });
+    document.addEventListener("keyup", (event) => {
+      if (event.key === "Shift") $("shift").textContent = "no";
+    });
+  </script>
+</body>
+</html>
