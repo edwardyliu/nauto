@@ -12,18 +12,6 @@ from nauto import ir
 from nauto.errors import ParseError
 from nauto.parsers import Limits, detect_format
 
-DSL = """
-workflow("signup", env="TEST", variables={"base_url": "http://127.0.0.1:8000"})
-goto("${base_url}/form.html")
-fill("#name", "Ada")
-select("#country", text="Japan")
-check("#agree")
-click("#submit")
-wait_for("#result", "visible", timeout=5)
-assert_text("#result", "Welcome, Ada!")
-right_click("#menu", optional=True)
-"""
-
 JSON_DOC = {
     "name": "signup",
     "env": "TEST",
@@ -66,23 +54,24 @@ right_click,#menu,,optional=true
 
 
 def test_all_formats_compile_to_the_same_ir() -> None:
-    dsl = nauto.loads(DSL, format="dsl")
     from_json = nauto.loads(json.dumps(JSON_DOC), format="json")
     from_xml = nauto.loads(XML_DOC, format="xml")
     from_csv = nauto.loads(CSV_DOC, format="csv", name="signup")
-    assert from_json == dsl
-    assert from_xml == dsl
+    assert from_xml == from_json
     # CSV has no env column; everything else is identical.
-    assert from_csv[0].steps == dsl[0].steps
-    assert from_csv[0].variables == dsl[0].variables
+    assert from_csv[0].steps == from_json[0].steps
+    assert from_csv[0].variables == from_json[0].variables
 
 
 def test_detect_format() -> None:
-    assert detect_format("a/b.nauto") == "dsl"
     assert detect_format("X.JSON") == "json"
     assert detect_format("flow.tsv") == "tsv"
     with pytest.raises(ParseError, match="cannot infer the format"):
         detect_format("flow.yaml")
+    with pytest.raises(ParseError, match="Python script"):
+        detect_format("tasks/signup.py")
+    with pytest.raises(ParseError, match="replaced by Python scripts"):
+        detect_format("old/signup.nauto")
 
 
 # ---------------------------------------------------------------- JSON

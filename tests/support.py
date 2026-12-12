@@ -2,24 +2,65 @@
 
 from __future__ import annotations
 
+import ast
 import asyncio
 import functools
 import http.server
 import json
+import textwrap
 import threading
 import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
+from nauto.automation.context import RunContext, action
 from nauto.engine.backend import DriverOutput
-from nauto.ir import Extract, Screenshot, Snapshot, Step, action_name
+from nauto.errors import ActionError
+from nauto.ir import Click, Extract, Goto, Screenshot, Snapshot, Step, Workflow, action_name
+from nauto.parsers.common import (
+    Location,
+    bind_positional,
+    build_step,
+    build_workflow,
+    resolve_action,
+)
 
 REPO = Path(__file__).resolve().parents[1]
 SITE = REPO / "examples" / "site"
 EXAMPLES = REPO / "examples"
+
+
+# ---------------------------------------------------------------- workflows for tests
+def flow(source: str, name: str = "wf") -> Workflow:
+    """A workflow from one action call per line, e.g. ``goto("${base}/x")``.
+
+    An optional ``workflow("name", env=..., variables=...)`` call sets workflow fields.
+    Arguments must be literals. Steps go through the same alias resolution, positional
+    binding and validation as every parser.
+    """
+    where = Location("<test>")
+    header: dict[str, object] = {"name": name}
+    steps: list[Step] = []
+    for statement in ast.parse(textwrap.dedent(source)).body:
+        call = statement.value if isinstance(statement, ast.Expr) else None
+        if not isinstance(call, ast.Call) or not isinstance(call.func, ast.Name):
+            raise ValueError(f"line {statement.lineno}: expected one action call per line")
+        args = [ast.literal_eval(arg) for arg in call.args]
+        kwargs = {kw.arg: ast.literal_eval(kw.value) for kw in call.keywords if kw.arg}
+        if call.func.id == "workflow":
+            header.update(kwargs)
+            if args:
+                header["name"] = args[0]
+            continue
+        step_type, _ = resolve_action(call.func.id, where)
+        fields = {**bind_positional(step_type, args, action=call.func.id, where=where), **kwargs}
+        steps.append(build_step(call.func.id, fields, where))
+    workflow_name = header.pop("name")
+    return build_workflow(name=workflow_name, steps=steps, where=where, **header)
 
 
 # ---------------------------------------------------------------- fake engine
@@ -61,6 +102,59 @@ class FakeDriver:
 
 
 FAKE_JPEG = b"\xff\xd8\xff\xe0fake-frame\xff\xd9"
+FAKE_PNG = b"\x89PNG fake"
+
+
+class _FakeScreenshots:
+    async def screenshot(self, **_: object) -> bytes:
+        return FAKE_PNG
+
+
+class FakeAsyncPage:
+    """Just enough of ``AsyncPage`` for runner tests: recorded steps, logs and failures."""
+
+    def __init__(self, ctx: RunContext, driver: FakeDriver) -> None:
+        self._ctx = ctx
+        self._driver = driver
+        self.playwright_page = _FakeScreenshots()
+
+    def _step_label(self, args: tuple[Any, ...], kwargs: dict[str, Any]) -> str | None:
+        first = args[0] if args else None
+        return first if isinstance(first, str) else None
+
+    async def _act(self, action: str, target: str) -> None:
+        self._driver.calls.append(Click(selector=target) if action != "goto" else Goto(url=target))
+        if self._driver.delay:
+            await asyncio.sleep(self._driver.delay)
+        remaining = self._driver.fail.get(action, 0)
+        if remaining:
+            if remaining > 0:
+                self._driver.fail[action] = remaining - 1
+            raise ActionError(f"{action} {target}: failed on purpose")
+
+    @action()
+    async def goto(self, /, url: str, **options: Any) -> None:
+        await self._ctx.guard.check(url, navigation=True)
+        await self._act("goto", url)
+
+    @action()
+    async def click(self, /, selector: str, **options: Any) -> None:
+        await self._act("click", selector)
+
+    async def text(self, selector: str, **_: object) -> str:
+        return self._driver.values.get(selector, "text")
+
+    async def title(self) -> str:
+        return "Fake page"
+
+    @action()
+    async def wait(self, seconds: float) -> None:
+        await asyncio.sleep(seconds)
+
+
+class FakeAutomation:
+    def __init__(self, page: FakeAsyncPage) -> None:
+        self.page = page
 
 
 @dataclass
@@ -68,12 +162,19 @@ class FakeSession:
     driver: FakeDriver
     closed: bool = False
     frames: int = 0
+    downloads: bool = False
+
+    def automation(self, ctx: RunContext) -> Any:
+        return FakeAutomation(FakeAsyncPage(ctx, self.driver))
 
     async def capture_frame(self, *, quality: int, timeout_ms: float) -> bytes | None:
         if self.closed:
             return None
         self.frames += 1
         return FAKE_JPEG
+
+    async def stop_trace(self, keep: bool) -> bytes | None:
+        return None
 
     async def close(self) -> None:
         self.closed = True
@@ -122,10 +223,10 @@ class FakeBackend:
         self.browsers.append(browser)
         return browser
 
-    async def open_session(self, browser: FakeBrowser) -> FakeSession:
+    async def open_session(self, browser: FakeBrowser, *, downloads: bool = False) -> FakeSession:
         if not browser.is_connected():
             raise RuntimeError("browser has been closed")
-        session = _TrackedSession(self.driver_factory(), backend=self)
+        session = _TrackedSession(self.driver_factory(), downloads=downloads, backend=self)
         self.sessions.append(session)
         self.open_sessions += 1
         self.peak_sessions = max(self.peak_sessions, self.open_sessions)

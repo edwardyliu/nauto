@@ -61,8 +61,20 @@ function download(csv, filename) {
 const RESULT_FIELDS = ['usrId', 'env', 'name', 'status', 'orderId', 'memos', 'error']
 
 // Download a task's result rows as CSV (formula-like cells escaped).
+// Python task results carry each run's return value: exported as JSON text.
 export function exportResults(rows, filename) {
-  download(Papa.unparse(rows, { columns: RESULT_FIELDS, escapeFormulae: true }), filename)
+  const python = rows.some((row) => 'value' in row)
+  const table = python
+    ? rows.map((row) => ({
+        job: row.usrId,
+        task: row.name,
+        status: row.status,
+        value: row.value === undefined || row.value === null ? '' : JSON.stringify(row.value),
+        error: row.error,
+      }))
+    : rows
+  const columns = python ? ['job', 'task', 'status', 'value', 'error'] : RESULT_FIELDS
+  download(Papa.unparse(table, { columns, escapeFormulae: true }), filename)
 }
 
 // Parse CSV text (header row first) into data rows for a direct run.

@@ -15,6 +15,8 @@ Failure handling
 * A job exceeding ``job_timeout`` is cancelled; its running step is marked failed.
 * Infrastructure failures (browser launch failure, browser crash, context creation
   failure) are retried up to ``job_retries`` times on a healthy pod.
+* A job that fails is started again from scratch up to its own ``retries`` times (a
+  Python task's ``@nauto.task(retries=...)``).
 * ``fail_fast`` stops *starting* jobs after the first failure; jobs that never started
   are reported as ``skipped``.
 * Cancelling the run (Ctrl+C) cancels in-flight jobs; every context and browser is still
@@ -45,10 +47,11 @@ from nauto.engine.executor import Executor, JobState, WorkflowRecorder, describe
 from nauto.engine.network import NetworkGuard
 from nauto.engine.pool import BrowserPool, Lease
 from nauto.engine.redact import Redactor
+from nauto.engine.tasks import TaskExecutor, TaskRecorder
 from nauto.errors import BrowserCrashedError, BrowserLaunchError
 from nauto.events import EventEmitter, EventHandler, JobEvents
 from nauto.ir import Workflow
-from nauto.jobs import Job
+from nauto.jobs import Job, TaskRun
 from nauto.results import JobResult, RunReport, Status, WorkflowResult
 
 __all__ = ["Runner"]
@@ -57,6 +60,7 @@ logger = logging.getLogger("nauto.runner")
 
 _SESSION_CLOSE_TIMEOUT: Final = 10.0
 _FRAME_TIMEOUT: Final = 5.0
+_TRACE_TIMEOUT: Final = 30.0
 
 
 def _now() -> datetime:
@@ -90,7 +94,9 @@ class Runner:
 
             backend = PlaywrightBackend(self.config)
         self._backend: Backend[Any] = backend
-        self._executor = Executor(self.config, NetworkGuard(self.config.network))
+        guard = NetworkGuard(self.config.network)
+        self._executor = Executor(self.config, guard)
+        self._tasks = TaskExecutor(self.config, guard)
         self._pool: BrowserPool[Any] | None = None
 
     # ------------------------------------------------------------ lifecycle
@@ -228,22 +234,24 @@ class Runner:
             await asyncio.gather(*workers, return_exceptions=True)
 
     async def run_job(self, job: Job) -> JobResult:
-        """Run one job, retrying infrastructure failures. Never raises for job failures."""
+        """Run one job, retrying infrastructure failures (and failures, up to the job's
+        ``retries``). Never raises for job failures."""
         if self._pool is None:
             raise RuntimeError("start the runner first (use 'async with Runner(...)')")
         started, clock = _now(), time.perf_counter()
-        attempt = 0
+        attempt = crashes = failures = 0
         while True:
             attempt += 1
             try:
                 result = await self._attempt(job, attempt, started, clock)
             except (BrowserCrashedError, BrowserLaunchError) as exc:
-                if attempt <= self.config.job_retries:
+                if crashes < self.config.job_retries:
+                    crashes += 1
                     logger.warning(
                         "job %s: %s; retrying (%d/%d)",
                         job.id,
                         exc,
-                        attempt,
+                        crashes,
                         self.config.job_retries,
                         extra={"nauto": {"job": job.id, "attempt": attempt}},
                     )
@@ -258,6 +266,18 @@ class Runner:
                     duration_ms=round((time.perf_counter() - clock) * 1000, 1),
                     error=str(exc),
                 )
+            else:
+                if result.status is Status.FAILED and failures < job.retries:
+                    failures += 1
+                    logger.warning(
+                        "job %s failed; starting it again (%d/%d): %s",
+                        job.label,
+                        failures,
+                        job.retries,
+                        result.error or "a step failed",
+                        extra={"nauto": {"job": job.id, "attempt": attempt}},
+                    )
+                    continue
             await self._finished(result)
             return result
 
@@ -277,25 +297,33 @@ class Runner:
             raise RuntimeError("the runner is not started")
         redact = Redactor(job.secrets.values())
         events = JobEvents(self._events, job.id, job.label)
+        timeout = job.timeout if job.timeout is not None else self.config.job_timeout
         async with self._pool.lease() as lease:
-            session = await self._open_session(lease)
+            session = await self._open_session(lease, downloads=job.runs_tasks)
             state = JobState(
                 redact=redact,
                 artifacts=ArtifactStore(self.config.artifacts_dir, job.id),
                 events=events,
             )
             job_variables = {**job.variables, **job.secrets}
-            recorders: list[WorkflowRecorder] = []
+            recorders: list[WorkflowRecorder | TaskRecorder] = []
             interrupted: str | None = None
             live_view = self._live_view(session, events)
             try:
                 await events(
                     "job_started",
                     attempt=attempt,
-                    workflows=[run.workflow.name for run in job.runs],
+                    workflows=[run.name for run in job.runs],
                 )
-                async with asyncio.timeout(self.config.job_timeout):
+                async with asyncio.timeout(timeout):
                     for run in job.runs:
+                        if isinstance(run, TaskRun):
+                            task_recorder = TaskRecorder(run)
+                            recorders.append(task_recorder)
+                            await self._tasks.run(run, session, state, task_recorder, job=job)
+                            if task_recorder.failed:
+                                break
+                            continue
                         recorder = WorkflowRecorder(run.workflow)
                         recorders.append(recorder)
                         await self._executor.run_workflow(
@@ -309,10 +337,12 @@ class Runner:
                         if recorder.failed:
                             break
             except TimeoutError:
-                interrupted = f"job timed out after {self.config.job_timeout:g}s"
+                interrupted = f"job timed out after {timeout:g}s"
             finally:
                 if live_view is not None:
                     await self._stop_live_view(live_view, session, events)
+                failed_so_far = interrupted is not None or any(r.failed for r in recorders)
+                await self._save_trace(session, state, keep=failed_so_far)
                 await self._close_session(session)
             if not lease.browser.is_connected():
                 lease.mark_unhealthy()
@@ -320,9 +350,15 @@ class Runner:
 
         workflows = [recorder.result(interrupted=interrupted) for recorder in recorders]
         workflows += [
-            WorkflowResult(name=run.workflow.name, env=run.workflow.env, status=Status.SKIPPED)
+            WorkflowResult(
+                name=run.name,
+                env=run.workflow.env if not isinstance(run, TaskRun) else None,
+                status=Status.SKIPPED,
+            )
             for run in job.runs[len(recorders) :]
         ]
+        tasks = [recorder for recorder in recorders if isinstance(recorder, TaskRecorder)]
+        last_task = tasks[-1] if tasks else None
         failed = interrupted is not None or any(w.status is Status.FAILED for w in workflows)
         secret_names = set(job.secrets)
         variables = {
@@ -342,7 +378,9 @@ class Runner:
             outputs=tuple(state.outputs),
             variables=variables,
             artifacts=tuple(state.saved),
-            error=interrupted,
+            error=interrupted or (last_task.error if last_task else None),
+            value=last_task.value if last_task and not failed else None,
+            traceback=last_task.traceback if last_task else None,
         )
         logger.info(
             "job %s %s in %.0f ms",
@@ -388,9 +426,30 @@ class Runner:
         if current is None or not current.cancelling():
             await self._send_frame(session, events)  # the page as the job left it
 
-    async def _open_session(self, lease: Lease[Any]) -> Session:
+    async def _save_trace(self, session: Session, state: JobState, *, keep: bool) -> None:
+        if self.config.trace == "off":
+            return
         try:
-            return await self._backend.open_session(lease.browser)
+            async with asyncio.timeout(_TRACE_TIMEOUT):
+                data = await session.stop_trace(keep=keep or self.config.trace == "on")
+                if data:
+                    artifact = await state.artifacts.save(
+                        name="trace",
+                        kind="trace",
+                        data=data,
+                        media_type="application/zip",
+                        extension="zip",
+                    )
+                    state.saved.append(artifact)
+                    await state.events(
+                        "artifact", name=artifact.name, type=artifact.kind, size=artifact.size
+                    )
+        except Exception as exc:  # noqa: BLE001 - a trace is a debugging aid, never fatal
+            logger.warning("could not save the trace: %s", describe_error(exc))
+
+    async def _open_session(self, lease: Lease[Any], *, downloads: bool = False) -> Session:
+        try:
+            return await self._backend.open_session(lease.browser, downloads=downloads)
         except Exception as exc:
             lease.mark_unhealthy()
             raise BrowserCrashedError(
@@ -415,7 +474,11 @@ class Runner:
             started_at=now,
             finished_at=now,
             workflows=tuple(
-                WorkflowResult(name=run.workflow.name, env=run.workflow.env, status=Status.SKIPPED)
+                WorkflowResult(
+                    name=run.name,
+                    env=None if isinstance(run, TaskRun) else run.workflow.env,
+                    status=Status.SKIPPED,
+                )
                 for run in job.runs
             ),
             error=reason,

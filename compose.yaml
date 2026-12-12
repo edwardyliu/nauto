@@ -1,6 +1,6 @@
 # nauto job service: API + UI, browser workers and Redis.
 #
-#   cp .env.example .env      # then set NAUTO_REDIS_PASSWORD (and SMTP settings)
+#   cp .env.example .env      # then set NAUTO_REDIS_PASSWORD, NAUTO_API_TOKEN (and SMTP)
 #   docker compose up -d --build
 #   open http://127.0.0.1:5000
 #
@@ -58,10 +58,12 @@ services:
     image: nauto:2
     command: ["serve", "--host", "0.0.0.0", "--port", "5000"]
     ports:
-      - "127.0.0.1:5000:5000"     # loopback only: put an authenticating proxy in front
+      - "127.0.0.1:5000:5000"     # loopback only; put TLS in front to expose it
     environment:
       <<: *nauto-env
       NAUTO_TRUSTED_HOSTS: ${NAUTO_TRUSTED_HOSTS:-localhost,127.0.0.1}
+      # Scripts are code: the API (and the web UI) require this token. Workers never see it.
+      NAUTO_API_TOKEN: ${NAUTO_API_TOKEN:?set NAUTO_API_TOKEN in .env}
     volumes:
       - scripts:/scripts          # the API writes scripts; workers only read them
     depends_on:
@@ -93,6 +95,9 @@ services:
       NAUTO_CHROMIUM_SANDBOX: ${NAUTO_CHROMIUM_SANDBOX:-false}
       # Seconds between live-view screenshots shown in the web UI ("none" turns it off).
       NAUTO_LIVE_VIEW_INTERVAL: ${NAUTO_LIVE_VIEW_INTERVAL:-1}
+      # Secrets for scripts (nauto.secret("SHOP_PASSWORD")): the only part of the worker's
+      # environment that reaches the script host. Uncomment and set them in .env.
+      # NAUTO_SECRET_SHOP_PASSWORD: ${NAUTO_SECRET_SHOP_PASSWORD:-}
     volumes:
       - scripts:/scripts:ro
     shm_size: 1gb                 # Chromium needs more than Docker's 64 MB /dev/shm

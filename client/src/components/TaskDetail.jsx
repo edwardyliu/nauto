@@ -118,8 +118,8 @@ function JobsList({ jobs, selected, onSelect, now }) {
               </Box>
               <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5, mt: 1 }}>
                 <LinearProgress
-                  variant="determinate"
-                  value={job.steps_total ? Math.min(100, (100 * job.steps_done) / job.steps_total) : 0}
+                  variant={!job.steps_total && job.status === 'running' ? 'indeterminate' : 'determinate'}
+                  value={progress(job)}
                   sx={(theme) => ({
                     flex: 1,
                     height: 4,
@@ -128,7 +128,8 @@ function JobsList({ jobs, selected, onSelect, now }) {
                   })}
                 />
                 <Typography variant="caption" color="text.secondary" sx={{ fontVariantNumeric: 'tabular-nums' }}>
-                  {job.steps_done}/{job.steps_total || '?'} steps · {formatDuration(elapsed(job, now))}
+                  {job.steps_total ? `${job.steps_done}/${job.steps_total}` : job.steps_done} steps ·{' '}
+                  {formatDuration(elapsed(job, now))}
                 </Typography>
               </Box>
               {job.status === 'running' && job.step && (
@@ -154,11 +155,25 @@ function JobsList({ jobs, selected, onSelect, now }) {
   )
 }
 
+// Python jobs have no step count in advance: full once done, empty while queued.
+function progress(job) {
+  if (job.steps_total) return Math.min(100, (100 * job.steps_done) / job.steps_total)
+  return isActive(job.status) ? 0 : 100
+}
+
+function preview(value) {
+  if (value === undefined || value === null) return ''
+  const text = JSON.stringify(value)
+  return text.length > 300 ? `${text.slice(0, 299)}…` : text
+}
+
 function Results({ task }) {
   const rows = task.result?.rows ?? []
   if (rows.length === 0) return null
-  // Order lookups report "id, memos" as their last log line; other tasks just log.
-  const outputLabel = task.kind === 'scan' ? 'Order' : 'Last output'
+  const python = task.result?.kind === 'python'
+  // Order lookups report "id, memos" as their last log line; other tasks just log;
+  // Python tasks return a value.
+  const outputLabel = python ? 'Returned' : task.kind === 'scan' ? 'Order' : 'Last output'
   return (
     <Paper variant="outlined" sx={{ borderRadius: '14px', overflow: 'hidden' }}>
       <Box sx={{ display: 'flex', alignItems: 'center', px: 2, py: 1.25 }}>
@@ -176,8 +191,8 @@ function Results({ task }) {
         <Table size="small" stickyHeader aria-label="results">
           <TableHead>
             <TableRow>
-              <TableCell>User / job</TableCell>
-              <TableCell>Workflow</TableCell>
+              <TableCell>{python ? 'Job' : 'User / job'}</TableCell>
+              <TableCell>{python ? 'Task' : 'Workflow'}</TableCell>
               <TableCell>Status</TableCell>
               <TableCell>{outputLabel}</TableCell>
               <TableCell>Error</TableCell>
@@ -187,13 +202,20 @@ function Results({ task }) {
             {rows.map((row, index) => (
               <TableRow key={index} hover>
                 <TableCell sx={{ fontWeight: 500 }}>{row.usrId}</TableCell>
-                <TableCell>
-                  {row.env}/{row.name}
-                </TableCell>
+                <TableCell>{python ? row.name : `${row.env}/${row.name}`}</TableCell>
                 <TableCell>
                   <StatusChip status={row.status} />
                 </TableCell>
-                <TableCell>{[row.orderId, row.memos].filter(Boolean).join(', ')}</TableCell>
+                {python ? (
+                  <TableCell
+                    title={preview(row.value)}
+                    sx={{ fontFamily: MONO, fontSize: 12.5, maxWidth: 460, overflowWrap: 'anywhere' }}
+                  >
+                    {preview(row.value)}
+                  </TableCell>
+                ) : (
+                  <TableCell>{[row.orderId, row.memos].filter(Boolean).join(', ')}</TableCell>
+                )}
                 <TableCell
                   sx={(theme) => ({ color: paletteColor(theme, 'status.failed'), maxWidth: 420, overflowWrap: 'anywhere' })}
                 >

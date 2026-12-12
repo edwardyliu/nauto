@@ -33,7 +33,12 @@ export function describe(event) {
     case 'job_started':
       return ['▶', `job started${event.attempt > 1 ? ` (attempt ${event.attempt})` : ''}`, 'info']
     case 'workflow_started':
-      return ['→', `workflow ${event.workflow} (${event.steps} steps)`, 'info']
+      // Python tasks have no step count in advance.
+      return [
+        '→',
+        event.steps == null ? `task ${event.workflow} started` : `workflow ${event.workflow} (${event.steps} steps)`,
+        'info',
+      ]
     case 'step_finished': {
       const mark = event.status === 'passed' ? '✓' : event.status === 'failed' ? '✗' : '–'
       const label = event.label ? ` "${event.label}"` : ''

@@ -4,7 +4,8 @@ Runs (each returns ``202`` with a task id):
 
 * ``POST /api/job``                      catalog workflows per user (table rows)
 * ``POST /api/scan``                     look up / find orders
-* ``POST /api/run``                      one workflow or script, once or per data row
+* ``POST /api/run``                      a Python script's task, a workflow or a workflow
+                                         document, once or per data row
 
 Tasks (live progress written by workers):
 
@@ -18,26 +19,37 @@ Tasks (live progress written by workers):
 Scripts and reference:
 
 * ``GET  /api/keys``                     catalog workflows users may request
-* ``GET  /api/scripts`` / ``…/<id>``      catalog and library scripts (with source)
-* ``POST /api/scripts/validate``         compile a script and report problems
+* ``GET  /api/scripts`` / ``…/<id>``      catalog and library scripts (with source and tasks)
+* ``POST /api/scripts/validate``         check a script (Python: statically) and report problems
 * ``PUT  /api/scripts/<id>``             create or replace a library script
 * ``DELETE /api/scripts/<id>``           delete a library script
-* ``GET  /api/actions``                  actions, aliases, builtins (editor reference)
+* ``GET  /api/reference``                the Python API and workflow actions (editor reference)
+* ``GET  /api/actions``                  workflow actions and aliases (older clients)
 * ``GET  /api/config``                   what this service allows
 * ``GET  /api/health``                   liveness (and Redis reachability)
+
+Access:
+
+* ``GET/POST/DELETE /api/session``       sign-in state, sign in with the token, sign out
+
+Python scripts are code: whoever can run or save one can run code on the workers. With
+``NAUTO_API_TOKEN`` set, every API call except ``/api/health`` and ``/api/session`` needs
+``Authorization: Bearer <token>`` or the session cookie set by signing in (HttpOnly,
+SameSite=Strict); ``nauto serve`` refuses to listen beyond loopback without a token. The
+API never runs a script: it only parses it (:mod:`nauto.scripting.analyze`).
 
 Hardening: JSON bodies only (``application/json``, which also defeats cross-site form
 posts), a request size limit, ``Host`` header allow-list (DNS rebinding), no CORS,
 security headers on every response, strict input validation, recipient domain
 allow-list, and JSON (not pickle) serialisation of queued tasks. Script editing exists
-only when ``NAUTO_SCRIPTS_DIR`` is set. The service has no user accounts: expose it only
-behind an authenticating reverse proxy (see the README).
+only when ``NAUTO_SCRIPTS_DIR`` is set.
 """
 
 from __future__ import annotations
 
 import contextlib
-import functools
+import hashlib
+import hmac
 import logging
 import re
 import threading
@@ -56,7 +68,6 @@ from flask import (
     send_from_directory,
 )
 from pydantic import BaseModel, ValidationError
-from pydantic_core import to_jsonable_python
 from redis import Redis
 from redis.exceptions import RedisError
 from rq import Queue, Worker
@@ -66,9 +77,8 @@ from rq.job import JobStatus
 from rq.serializers import JSONSerializer
 from werkzeug.exceptions import HTTPException
 
-from nauto.errors import ConfigError, NautoError, ParseError
-from nauto.ir import ACTIONS, ALIASES, templated_fields
-from nauto.parsers.dsl import BUILTIN_NAMES, METHOD_NAMES
+from nauto.errors import ConfigError, NautoError, ParseError, ScriptError
+from nauto.scripting.analyze import ScriptInfo, analyze
 from nauto.server.catalog import (
     CUSTOM_ENV,
     MAX_SCRIPTS,
@@ -81,7 +91,17 @@ from nauto.server.catalog import (
     parse_script,
     save_script,
 )
-from nauto.server.planning import Plan, plan_direct, plan_jobs, plan_scan, resolve_run
+from nauto.server.planning import (
+    Plan,
+    PythonPlan,
+    plan_direct,
+    plan_jobs,
+    plan_python,
+    plan_scan,
+    resolve_python,
+    resolve_run,
+)
+from nauto.server.reference import python_reference, workflow_reference
 from nauto.server.requests import RunRequest, ScriptBody, TaskRequest
 from nauto.server.settings import ServerSettings
 from nauto.server.store import ACTIVE, TaskStatus, TaskStore, is_stale, task_store
@@ -106,6 +126,9 @@ _SECURITY_HEADERS: Final = {
 }
 _UNAVAILABLE: Final = "the job queue is unavailable; try again later"
 _WRITE_LOCK: Final = threading.Lock()
+_SESSION_COOKIE: Final = "nauto_session"
+_OPEN_PATHS: Final = frozenset({"/api/health", "/api/session"})
+_SIGN_IN_DELAY: Final = 1.0
 
 ModelT = TypeVar("ModelT", bound=BaseModel)
 
@@ -183,7 +206,9 @@ def _check_receipt(receipt: str | None) -> None:
         raise _RequestError(_error("reports cannot be sent to that email domain", 400))
 
 
-def _enqueue(kind: str, func: str, payload: dict[str, Any], plan: Plan) -> tuple[Response, int]:
+def _enqueue(
+    kind: str, func: str, payload: dict[str, Any], plan: Plan | PythonPlan
+) -> tuple[Response, int]:
     if not plan.jobs:
         return _error("nothing to run: no row matches a catalog workflow", 400)
     settings, store = _settings(), _store()
@@ -256,6 +281,15 @@ def run_direct() -> tuple[Response, int]:
     if len(run.rows) > settings.max_rows:
         return _error(f"too many rows (limit {settings.max_rows})", 400)
     _check_receipt(run.receipt)
+    if run.is_python:
+        try:
+            python_plan = plan_python(resolve_python(run, _catalog()), run)
+        except ParseError as exc:
+            return _parse_error(exc)
+        except (ConfigError, ScriptError) as exc:
+            return _error(str(exc), 400)
+        payload = run.model_dump(mode="json")
+        return _enqueue("run", "nauto.server.tasks.run_python_task", payload, python_plan)
     try:
         workflows = resolve_run(run, _catalog(), internal_envs=settings.internal_envs)
     except ParseError as exc:
@@ -391,6 +425,10 @@ def task_frame(task_id: str, job_id: str) -> Response | tuple[Response, int]:
 
 
 # ---------------------------------------------------------------- scripts
+def _tasks(info: ScriptInfo | None) -> list[dict[str, Any]]:
+    return [task.to_dict() for task in info.tasks] if info is not None else []
+
+
 def _script_summary(script: Script, catalog: Catalog) -> dict[str, Any]:
     return {
         "id": script.id,
@@ -398,6 +436,8 @@ def _script_summary(script: Script, catalog: Catalog) -> dict[str, Any]:
         "editable": script.editable,
         "modified": script.modified,
         "error": script.error,
+        "description": script.info.description if script.info else None,
+        "tasks": _tasks(script.info),
         "workflows": [
             {
                 "env": workflow.env,
@@ -435,6 +475,7 @@ def config() -> tuple[Response, int]:
             "formats": list(SCRIPT_EXTENSIONS),
             "custom_env": CUSTOM_ENV,
             "max_rows": settings.max_rows,
+            "auth": settings.api_token is not None,
         }
     )
 
@@ -461,6 +502,12 @@ def get_script(script_id: str) -> tuple[Response, int]:
 @api.post("/scripts/validate")
 def validate_script() -> tuple[Response, int]:
     body = _validated(ScriptBody, request.get_json())
+    if body.format == "python":
+        try:
+            info = analyze(body.source, filename=f"{body.name}.py")
+        except ParseError as exc:
+            return _parse_error(exc)
+        return _ok({"workflows": [], "tasks": _tasks(info), "description": info.description})
     try:
         workflows = parse_script(
             body.source,
@@ -481,7 +528,8 @@ def validate_script() -> tuple[Response, int]:
                     "steps": len(workflow.steps),
                 }
                 for workflow in workflows
-            ]
+            ],
+            "tasks": [],
         }
     )
 
@@ -493,13 +541,17 @@ def put_script(script_id: str) -> tuple[Response, int]:
         return _error("script names use lowercase letters, digits, '-' and '_' (max 64)", 400)
     body = _validated(ScriptBody, request.get_json())
     try:
-        workflows = parse_script(
-            body.source,
-            format=body.format,
-            name=script_id,
-            internal_envs=_settings().internal_envs,
-            source=f"{script_id}{SCRIPT_EXTENSIONS[body.format]}",
-        )
+        if body.format == "python":
+            analyze(body.source, filename=f"{script_id}.py")
+            workflows = []
+        else:
+            workflows = parse_script(
+                body.source,
+                format=body.format,
+                name=script_id,
+                internal_envs=_settings().internal_envs,
+                source=f"{script_id}{SCRIPT_EXTENSIONS[body.format]}",
+            )
     except ParseError as exc:
         return _parse_error(exc)
     keys = [(workflow.env or "", workflow.name) for workflow in workflows]
@@ -544,46 +596,76 @@ def remove_script(script_id: str) -> tuple[Response, int]:
     return _ok({"id": script_id})
 
 
-@functools.cache
-def _reference() -> dict[str, Any]:
-    actions = []
-    for name, step_type in ACTIONS.items():
-        doc = (step_type.__doc__ or "").strip()
-        templated = set(templated_fields(step_type))
-        fields = [
-            {
-                "name": field,
-                "required": info.is_required(),
-                "default": None if info.is_required() else to_jsonable_python(info.default),
-                "description": info.description or "",
-                "templated": field in templated,
-            }
-            for field, info in step_type.model_fields.items()
-            if field != "action"
-        ]
-        actions.append(
-            {
-                "name": name,
-                "summary": doc.splitlines()[0] if doc else "",
-                "description": doc,
-                "positional": list(step_type.positional),
-                "fields": fields,
-            }
-        )
-    return {
-        "actions": actions,
-        "aliases": [
-            {"name": alias, "target": target, "preset": to_jsonable_python(dict(preset))}
-            for alias, (target, preset) in ALIASES.items()
-        ],
-        "builtins": list(BUILTIN_NAMES),
-        "methods": {kind: list(names) for kind, names in METHOD_NAMES.items()},
-    }
+@api.get("/reference")
+def reference() -> tuple[Response, int]:
+    return _ok({"python": python_reference(), "workflows": workflow_reference()})
 
 
 @api.get("/actions")
 def actions() -> tuple[Response, int]:
-    return _ok(_reference())
+    return _ok(workflow_reference())
+
+
+# ---------------------------------------------------------------- access
+def _session_value(token: str) -> str:
+    """The session cookie's value: derived from the token, so rotating the token signs
+    every browser out."""
+    return hmac.new(token.encode("utf-8"), b"nauto-session-v1", hashlib.sha256).hexdigest()
+
+
+def _authorized() -> bool:
+    token = _settings().api_token
+    if token is None:
+        return True
+    secret = token.get_secret_value()
+    header = request.headers.get("Authorization", "")
+    scheme, _, given = header.partition(" ")
+    if scheme.lower() == "bearer" and hmac.compare_digest(
+        given.strip().encode("utf-8"), secret.encode("utf-8")
+    ):
+        return True
+    cookie = request.cookies.get(_SESSION_COOKIE, "")
+    return bool(cookie) and hmac.compare_digest(
+        cookie.encode("utf-8"), _session_value(secret).encode("utf-8")
+    )
+
+
+@api.get("/session")
+def session_state() -> tuple[Response, int]:
+    required = _settings().api_token is not None
+    return _ok({"required": required, "authenticated": _authorized()})
+
+
+@api.post("/session")
+def sign_in() -> tuple[Response, int]:
+    body = request.get_json()  # 415 unless JSON
+    token = _settings().api_token
+    if token is None:
+        return _ok({"required": False, "authenticated": True})
+    given = body.get("token") if isinstance(body, dict) else None
+    if not isinstance(given, str) or not hmac.compare_digest(
+        given.encode("utf-8"), token.get_secret_value().encode("utf-8")
+    ):
+        time.sleep(_SIGN_IN_DELAY)  # slows down guessing
+        return _error("that is not the access token", 401, auth="required")
+    response, status = _ok({"required": True, "authenticated": True})
+    response.set_cookie(
+        _SESSION_COOKIE,
+        _session_value(token.get_secret_value()),
+        max_age=_settings().session_ttl,
+        path="/",
+        secure=request.is_secure,
+        httponly=True,
+        samesite="Strict",
+    )
+    return response, status
+
+
+@api.delete("/session")
+def sign_out() -> tuple[Response, int]:
+    response, status = _ok({"required": _settings().api_token is not None})
+    response.delete_cookie(_SESSION_COOKIE, path="/", httponly=True, samesite="Strict")
+    return response, status
 
 
 # ---------------------------------------------------------------- app
@@ -642,6 +724,13 @@ def create_app(
     app.extensions["nauto.store"] = task_store(queue.connection, settings)
     app.register_blueprint(api)
     _register_ui(app, settings)
+
+    @app.before_request
+    def require_access() -> tuple[Response, int] | None:
+        path = request.path
+        if path.startswith("/api/") and path not in _OPEN_PATHS and not _authorized():
+            return _error("sign in with the service's access token", 401, auth="required")
+        return None
 
     @app.errorhandler(_RequestError)
     def bad_request(exc: _RequestError) -> tuple[Response, int]:

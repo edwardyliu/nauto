@@ -25,9 +25,10 @@ export const ok = (data, status = 200) => json({ status: 'success', data }, stat
 export const CONFIG = {
   editable: true,
   email: true,
-  formats: ['dsl', 'json', 'xml', 'csv', 'tsv'],
+  formats: ['python', 'json', 'xml', 'csv', 'tsv'],
   custom_env: 'CUSTOM',
   max_rows: 500,
+  auth: false,
 }
 
 export function task(overrides = {}) {

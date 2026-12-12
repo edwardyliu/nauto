@@ -42,21 +42,13 @@ class Limits:
     max_bytes: int = 2 * 1024 * 1024
     """Largest accepted document, in bytes."""
     max_steps: int = 10_000
-    """Most steps a document may produce (after DSL loop unrolling)."""
+    """Most steps a document may produce."""
     max_workflows: int = 1_000
     """Most workflows per document."""
     max_rows: int = 100_000
     """Most CSV rows (step files and data files)."""
     max_depth: int = 32
     """Deepest JSON nesting accepted."""
-    max_loop_iterations: int = 100_000
-    """Total DSL loop iterations allowed while unrolling."""
-    max_string_length: int = 100_000
-    """Longest string the DSL may build at compile time."""
-    max_operations: int = 1_000_000
-    """Statements and expressions the DSL compiler may evaluate in total."""
-    max_call_depth: int = 32
-    """Deepest nesting of DSL function calls."""
 
 
 DEFAULT_LIMITS: Final = Limits()

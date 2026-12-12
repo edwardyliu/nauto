@@ -47,15 +47,34 @@ import PageHeader from './PageHeader.jsx'
 import RunDialog from './RunDialog.jsx'
 
 export const FORMATS = {
-  dsl: 'Python-like (.nauto)',
+  python: 'Python (.py)',
   json: 'JSON',
   xml: 'XML',
   csv: 'CSV',
   tsv: 'TSV',
 }
 
+const PYTHON_TEMPLATE = `"""Describe what this script does."""
+
+import nauto
+
+
+@nauto.task
+def check_title(page: nauto.Page, url: str = "https://example.com") -> str:
+    """Open a page, check its title and return it."""
+    page.goto(url)
+    page.assert_title("Example Domain")
+    title = page.title()
+    nauto.log(f"the title is {title!r}")
+    return title
+
+
+if __name__ == "__main__":
+    nauto.main()  # the same file runs locally: python script.py
+`
+
 export const TEMPLATES = {
-  dsl: '"""Describe what this script does."""\n\ngoto("https://example.com")\nassert_title("Example Domain")\nlog("the title is right")\n',
+  python: PYTHON_TEMPLATE,
   json: '{\n  "description": "Describe what this script does.",\n  "steps": [\n    { "action": "goto", "url": "https://example.com" },\n    { "action": "assert_title", "title": "Example Domain" },\n    { "action": "log", "message": "the title is right" }\n  ]\n}\n',
   xml: '<?xml version="1.0" encoding="utf-8"?>\n<workflow description="Describe what this script does.">\n  <goto url="https://example.com"/>\n  <assert_title title="Example Domain"/>\n  <log message="the title is right"/>\n</workflow>\n',
   csv: 'action,target,value\ngoto,https://example.com\nassert_title,Example Domain\nlog,the title is right\n',
@@ -64,8 +83,8 @@ export const TEMPLATES = {
 
 const NAME = /^[a-z0-9][a-z0-9_-]{0,63}$/
 
-function blank(format = 'dsl') {
-  return { id: '', format, source: TEMPLATES[format], editable: true, isNew: true, workflows: [] }
+function blank(format = 'python') {
+  return { id: '', format, source: TEMPLATES[format], editable: true, isNew: true, workflows: [], tasks: [] }
 }
 
 function slug(text) {
@@ -77,7 +96,21 @@ function slug(text) {
     .slice(0, 56)
 }
 
-const BADGES = { dsl: 'PY', json: 'JSON', xml: 'XML', csv: 'CSV', tsv: 'TSV' }
+const BADGES = { python: 'PY', json: 'JSON', xml: 'XML', csv: 'CSV', tsv: 'TSV' }
+
+// buy(sku, qty=1): a task and its inputs as people write them.
+export function taskSignature(task) {
+  const params = task.params.map((param) => (param.required ? param.name : `${param.name}=${param.default}`))
+  if (task.accepts_any) params.push('**inputs')
+  return `${task.name}(${params.join(', ')})`
+}
+
+function contents(item) {
+  if (item.format === 'python') {
+    return item.tasks?.length ? item.tasks.map((task) => task.name).join(', ') : 'no tasks'
+  }
+  return item.workflows.map((wf) => `${wf.env}/${wf.name}`).join(', ') || 'no workflows'
+}
 
 function FormatBadge({ format }) {
   return (
@@ -145,6 +178,15 @@ function Problems({ check, onGoto }) {
     )
   }
   const workflows = check.workflows ?? []
+  const tasks = check.tasks ?? []
+  const summary =
+    check.format === 'python'
+      ? tasks.length === 0
+        ? 'No task yet: decorate a function with @nauto.task to run it.'
+        : `${tasks.length === 1 ? '1 task' : `${tasks.length} tasks`}: ${tasks.map(taskSignature).join(', ')}`
+      : `${workflows.length === 1 ? '1 workflow' : `${workflows.length} workflows`}: ${workflows
+          .map((wf) => `${wf.env}/${wf.name} (${wf.steps} steps)`)
+          .join(', ')}`
   return (
     <Box
       sx={(theme) => ({
@@ -154,10 +196,7 @@ function Problems({ check, onGoto }) {
       })}
     >
       <CheckCircleRounded sx={(theme) => ({ fontSize: 18, mt: 0.1, color: paletteColor(theme, 'status.passed') })} />
-      <span>
-        {workflows.length === 1 ? '1 workflow' : `${workflows.length} workflows`}:{' '}
-        {workflows.map((wf) => `${wf.env}/${wf.name} (${wf.steps} steps)`).join(', ')}
-      </span>
+      <span>{summary}</span>
     </Box>
   )
 }
@@ -166,7 +205,7 @@ export default function ScriptsView({ config, selectedId, onSelect, onQueued, on
   const [scripts, setScripts] = useState(null)
   const [script, setScript] = useState(null)
   const [source, setSource] = useState('')
-  const [format, setFormat] = useState('dsl')
+  const [format, setFormat] = useState('python')
   const [name, setName] = useState('')
   const [check, setCheck] = useState(null)
   const [query, setQuery] = useState('')
@@ -232,7 +271,7 @@ export default function ScriptsView({ config, selectedId, onSelect, onQueued, on
     const timer = setTimeout(async () => {
       try {
         const result = await validateScript({ format, source, name: name && NAME.test(name) ? name : 'script' })
-        setCheck({ workflows: result.workflows })
+        setCheck({ format, workflows: result.workflows, tasks: result.tasks ?? [] })
       } catch (error) {
         setCheck({ error: error.message, line: error.details?.line, column: error.details?.column })
       }
@@ -301,7 +340,8 @@ export default function ScriptsView({ config, selectedId, onSelect, onQueued, on
       (item) =>
         !needle ||
         item.id.toLowerCase().includes(needle) ||
-        item.workflows.some((wf) => wf.name.toLowerCase().includes(needle)),
+        item.workflows.some((wf) => wf.name.toLowerCase().includes(needle)) ||
+        (item.tasks ?? []).some((task) => task.name.toLowerCase().includes(needle)),
     )
     return {
       mine: visible.filter((item) => item.editable),
@@ -310,9 +350,18 @@ export default function ScriptsView({ config, selectedId, onSelect, onQueued, on
   }, [scripts, query])
 
   const readOnly = !script?.editable || !editable
-  // Library scripts run as edited (saved or not); catalog scripts run by workflow name.
+  // Library scripts run as edited (saved or not); catalog scripts run by workflow name
+  // (JSON/XML/CSV) or by id (Python).
   const runsSource = Boolean(script?.editable) && editable
-  const runnable = script && (runsSource ? Boolean(source.trim()) : script.workflows.length > 0)
+  const python = format === 'python'
+  const tasks = (check?.format === 'python' && !check.pending ? check.tasks : null) ?? script?.tasks ?? []
+  const runnable =
+    script &&
+    (runsSource
+      ? Boolean(source.trim()) && (!python || tasks.length > 0)
+      : python
+        ? tasks.length > 0
+        : script.workflows.length > 0)
 
   const listItem = (item) => (
     <ListItemButton
@@ -331,9 +380,7 @@ export default function ScriptsView({ config, selectedId, onSelect, onQueued, on
           noWrap
           sx={(theme) => ({ color: item.error ? paletteColor(theme, 'status.failed') : 'text.secondary' })}
         >
-          {item.error
-            ? `problem: ${item.error}`
-            : item.workflows.map((wf) => `${wf.env}/${wf.name}`).join(', ') || 'no workflows'}
+          {item.error ? `problem: ${item.error}` : contents(item)}
         </Typography>
       </Box>
       <FormatBadge format={item.format} />
@@ -355,8 +402,8 @@ export default function ScriptsView({ config, selectedId, onSelect, onQueued, on
         title="Scripts"
         subtitle={
           editable
-            ? 'Write, check and run workflows in any format. Scripts are Python-like by default, and the Reference lists every action.'
-            : 'Read and run the catalog\'s workflows. This service is read-only: set NAUTO_SCRIPTS_DIR to create and edit scripts here.'
+            ? 'Write, check and run Python scripts, the same ones nauto runs on your machine. JSON, XML and CSV workflows work too; the Reference lists every method.'
+            : 'Read and run the catalog\'s scripts. This service is read-only: set NAUTO_SCRIPTS_DIR to create and edit scripts here.'
         }
         actions={
           editable && (
@@ -481,7 +528,7 @@ export default function ScriptsView({ config, selectedId, onSelect, onQueued, on
                 onClick={async () => {
                   try {
                     const result = await validateScript({ format, source, name: NAME.test(name) ? name : 'script' })
-                    setCheck({ workflows: result.workflows })
+                    setCheck({ format, workflows: result.workflows, tasks: result.tasks ?? [] })
                   } catch (error) {
                     setCheck({ error: error.message, line: error.details?.line, column: error.details?.column })
                   }
@@ -515,16 +562,16 @@ export default function ScriptsView({ config, selectedId, onSelect, onQueued, on
                 )
               }
             >
-              Scripts describe browser steps: goto, click, fill, assert_text and 36 more. Use variables,
-              loops and functions to generate them, and ${'{'}name{'}'} placeholders for values that
-              only exist when the script runs.
+              A script is plain Python: a function marked with @nauto.task gets a browser page
+              and its inputs, then goes to pages, clicks, fills in forms and reads what it needs. It
+              runs here, in parallel once per data row, or on your machine with nauto run.
             </EmptyState>
           </Paper>
         )}
       </Box>
 
       <Drawer anchor="right" open={showReference} onClose={() => setShowReference(false)}>
-        <Box sx={{ width: { xs: 340, sm: 480 }, p: 2.5 }} role="region" aria-label="action reference">
+        <Box sx={{ width: { xs: 340, sm: 520 }, p: 2.5 }} role="region" aria-label="script reference">
           <Box sx={{ display: 'flex', alignItems: 'center', mb: 2 }}>
             <Typography variant="h6" sx={{ flex: 1 }}>
               Reference
@@ -537,10 +584,12 @@ export default function ScriptsView({ config, selectedId, onSelect, onQueued, on
           </Box>
           <ActionReference
             reference={reference}
+            format={format}
             onInsert={
-              !readOnly && format === 'dsl'
+              !readOnly && python
                 ? (text) => {
-                    editor.current?.insert(`${text}\n`, text.indexOf('(') + 1 + (text.includes('""') ? 1 : 0))
+                    const quote = text.indexOf('"')
+                    editor.current?.insert(text, quote >= 0 ? quote + 1 : text.length)
                     setShowReference(false)
                   }
                 : undefined
@@ -555,7 +604,9 @@ export default function ScriptsView({ config, selectedId, onSelect, onQueued, on
           title={script.isNew ? name || 'new script' : script.id.replace(/^catalog\//, '')}
           email={config?.email}
           script={runsSource ? { format, source, name: NAME.test(name) ? name : 'script' } : null}
+          scriptId={!runsSource && python ? script.id : null}
           workflows={script.workflows}
+          tasks={python ? tasks : null}
           onClose={() => setRunning(false)}
           onQueued={(taskId) => {
             setRunning(false)
@@ -568,7 +619,7 @@ export default function ScriptsView({ config, selectedId, onSelect, onQueued, on
         <DialogTitle>Delete {script?.id}?</DialogTitle>
         <DialogContent>
           <Typography variant="body2" color="text.secondary">
-            The script file is removed from the library and its workflows from the catalog.
+            The script file is removed from the library (with its tasks or workflows).
             Running tasks are not affected. This cannot be undone.
           </Typography>
         </DialogContent>

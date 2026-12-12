@@ -1,7 +1,7 @@
 """The workflow intermediate representation (IR).
 
-Every input format (the Python-like DSL, JSON, XML, CSV and legacy journal JSON) compiles
-into the same immutable, validated objects defined here:
+Every declarative format (JSON, XML, CSV and legacy journal JSON) compiles into the same
+immutable, validated objects defined here:
 
 * a :class:`Workflow` is a named, ordered tuple of steps plus default variables;
 * each step is one of the ``BaseStep`` subclasses below, discriminated by its ``action``.
@@ -141,7 +141,7 @@ class BaseStep(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid", use_attribute_docstrings=True)
 
     positional: ClassVar[tuple[str, ...]] = ()
-    """Positional parameter order for the DSL and CSV ``target``/``value`` columns.
+    """Positional parameter order for the CSV ``target``/``value`` columns.
 
     A trailing ``?`` marks an optional *leading* parameter that is only filled when more
     positional arguments are given than there are required ones (``press("Enter")`` vs

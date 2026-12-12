@@ -7,6 +7,7 @@ import pytest
 import nauto
 from nauto import Job, NetworkPolicy, Status
 from tests.integration.conftest import failures, integration_config, run_script
+from tests.support import flow
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio(loop_scope="session")]
 
@@ -19,7 +20,7 @@ async def test_local_files_are_never_reachable(runner: nauto.Runner, site: str) 
 
 async def run_with_policy(site: str, policy: NetworkPolicy, source: str) -> nauto.JobResult:
     config = integration_config(network=policy, concurrency=1)
-    workflow = nauto.loads(source, format="dsl", name="policy")[0]
+    workflow = flow(source, "policy")
     report = await nauto.Runner(config).run([Job.of(workflow, variables={"base": site})])
     return report.jobs[0]
 

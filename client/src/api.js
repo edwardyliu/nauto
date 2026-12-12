@@ -1,5 +1,14 @@
 // Thin wrappers around the nauto service API. Errors carry the server's message
-// (and, for script problems, `details.line` / `details.column`).
+// (and, for script problems, `details.line` / `details.column`). A 401 means the
+// service wants its access token: listeners registered with onAuthRequired() hear
+// about it, so the app can show the sign-in screen.
+
+const authListeners = new Set()
+
+export function onAuthRequired(listener) {
+  authListeners.add(listener)
+  return () => authListeners.delete(listener)
+}
 
 async function readJson(response) {
   try {
@@ -17,6 +26,9 @@ async function request(url, { method = 'GET', body } = {}) {
   }
   const response = await fetch(url, options)
   const payload = await readJson(response)
+  if (response.status === 401 && url !== '/api/session') {
+    authListeners.forEach((listener) => listener())
+  }
   if (!response.ok) {
     const error = new Error(payload.message || `request failed (${response.status})`)
     error.status = response.status
@@ -28,13 +40,14 @@ async function request(url, { method = 'GET', body } = {}) {
 
 const path = (id) => id.split('/').map(encodeURIComponent).join('/')
 
-export async function fetchCatalog() {
-  const response = await fetch('/api/keys', { headers: { Accept: 'application/json' } })
-  if (!response.ok) {
-    throw new Error(`could not load the catalog (${response.status})`)
-  }
-  return response.json()
-}
+export const fetchCatalog = () => request('/api/keys')
+
+export const fetchSession = () => request('/api/session').then((body) => body.data)
+
+export const signIn = (token) =>
+  request('/api/session', { method: 'POST', body: { token } }).then((body) => body.data)
+
+export const signOut = () => request('/api/session', { method: 'DELETE' })
 
 // kind is "job" (run catalog workflows per user) or "scan" (find/look up orders).
 export async function submitTask(kind, receipt, rows) {
@@ -77,9 +90,12 @@ export const saveScript = (id, script) =>
 export const deleteScript = (id) =>
   request(`/api/scripts/${encodeURIComponent(id)}`, { method: 'DELETE' })
 
-// body: { workflow: {env, name} } or { script: {source, format, name} }, plus optional
-// variables ("k=v" lines), rows (objects: one job each) and receipt.
+// body: { workflow: {env, name} }, { script: {source, format, name} } or, for a saved
+// Python script, { script_id }; Python runs name their `task`. Optional variables
+// (workflow variables or task inputs: an object or "k=v" lines), rows (objects: one job
+// each) and receipt.
 export const runDirect = (body) =>
   request('/api/run', { method: 'POST', body }).then((response) => response.data.task_id)
 
-export const fetchReference = () => request('/api/actions').then((body) => body.data)
+// { python: { classes, functions, errors }, workflows: { actions, aliases } }
+export const fetchReference = () => request('/api/reference').then((body) => body.data)

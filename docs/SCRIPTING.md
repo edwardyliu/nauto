@@ -1,569 +1,780 @@
-# The nauto scripting language
+# Writing nauto scripts
 
-nauto scripts (`.nauto` files) are written in Python syntax. You get variables, functions,
-`if`/`for`/`while`, comprehensions, f-strings and the usual built-ins, plus one function
-per browser action: `goto(...)`, `click(...)`, `fill(...)`, `assert_text(...)` and so on.
+A nauto script is an ordinary Python file. You import `nauto`, mark a function with
+`@nauto.task`, and the function receives a browser page to drive:
 
 ```python
-"""Sign two people up on the demo site."""
+"""Sign one person up on the demo site."""
 
-BASE = "http://127.0.0.1:8000"
+import nauto
 
 
-def sign_up(name: str, country: str = "Japan") -> None:
+@nauto.task
+def sign_up(page: nauto.Page, name: str, country: str = "Japan") -> str:
     """Fill in and submit the sign-up form."""
-    goto(f"{BASE}/form.html")
-    fill("#name", name)
-    select("#country", text=country)
-    check("#agree")
-    click("#submit")
-    assert_text("#result", f"Welcome, {name}! ({country})")
+    page.goto("http://127.0.0.1:8000/form.html")
+    page.fill("#name", name)
+    page.select("#country", label=country)
+    page.check("#agree")
+    page.click("#submit")
+    page.assert_text("#result", f"Welcome, {name}!")
+    return page.text("#result")
 
 
-for person in ["Ada Lovelace", "Alan Turing"]:
-    sign_up(person)
-    log(f"signed up {person}")
+if __name__ == "__main__":
+    nauto.main()
 ```
 
-Every example in this guide is compiled by the test suite, so they are known to be valid.
-
-## Contents
-
-1. [How scripts run](#1-how-scripts-run)
-2. [Running a script](#2-running-a-script)
-3. [Workflows](#3-workflows)
-4. [Actions](#4-actions)
-5. [Values and expressions](#5-values-and-expressions)
-6. [Variables and scope](#6-variables-and-scope)
-7. [Control flow](#7-control-flow)
-8. [Functions](#8-functions)
-9. [Built-in functions and methods](#9-built-in-functions-and-methods)
-10. [Runtime values: `${...}` templates](#10-runtime-values--templates)
-11. [Logging](#11-logging)
-12. [Coping with the page at run time](#12-coping-with-the-page-at-run-time)
-13. [Errors and debugging](#13-errors-and-debugging)
-14. [Limits](#14-limits)
-15. [Security](#15-security)
-16. [Differences from Python](#16-differences-from-python)
-17. [Cheat sheet](#17-cheat-sheet)
-
-## 1. How scripts run
-
-A script runs in two phases:
-
-```mermaid
-flowchart LR
-    S["script.nauto"] -->|"1. compile: your code runs<br/>in nauto's interpreter"| W["workflow:<br/>a list of steps"]
-    W -->|"2. run: browsers perform<br/>the steps, in parallel"| R["results, logs,<br/>screenshots"]
-```
-
-1. **Compile time.** nauto interprets your script (it is never handed to Python). Each
-   action call you make, such as `click("#buy")`, *records* a step; your variables,
-   loops, conditions and functions decide which steps are recorded, in which order and
-   with which arguments. `for` loops are unrolled and functions are expanded where they
-   are called.
-2. **Run time.** The runner opens a fresh, isolated browser context and performs the
-   recorded steps one after another, many jobs in parallel.
-
-The script finishes before any browser starts, so **actions return nothing**: you cannot
-read the page into a variable and branch on it. Values that only exist at run time (text
-on the page, data rows, secrets) flow through `${name}` templates instead, which are filled
-in when each step runs (see [section 10](#10-runtime-values--templates)). Page-dependent
-behaviour is expressed with waits, auto-retrying assertions, `optional=True` and `retries`
-(see [section 12](#12-coping-with-the-page-at-run-time)).
-
-## 2. Running a script
+The same file runs three ways, unchanged:
 
 | Where | How |
 |---|---|
-| CLI | `nauto run signup.nauto` (add `--var name=value`, `--data rows.csv`, `-j 8`, `--headed`) |
-| Check without running | `nauto validate signup.nauto` |
-| See the recorded steps | `nauto compile signup.nauto` (prints the workflow as JSON) |
-| Python | `nauto.run(nauto.load("signup.nauto"))`, or `nauto.loads(text, format="dsl")` |
-| Web UI | **Scripts** tab: write or paste a script (checked as you type), **Save**, **Run** |
-| Look up an action | `nauto actions click`, or **Reference** in the web UI's editor |
+| With Python | `python signup.py --var name="Ada Lovelace"`: a browser window opens and you watch it work |
+| With the CLI | `nauto run signup.py --data people.csv -j 4`: one run per row, four at a time |
+| On a nauto job service | `nauto submit signup.py --data people.csv`, or the web UI's **Scripts** page: workers run it in parallel, with live screenshots, logs and results |
 
-## 3. Workflows
+Every example in this guide is checked by the test suite: the code parses, and every
+method it uses exists.
 
-A script defines one or more **workflows**: named lists of steps.
+## Contents
 
-**One workflow (the default).** A script without `workflow(...)` defines a single workflow
-named after the file (`signup.nauto` → `signup`) or after the script in the web UI. A
-module docstring becomes its description. To set the name, env, description or default
-variables, call `workflow(...)` once, at the top level, before the first step:
+1. [Tasks](#1-tasks)
+2. [Inputs and results](#2-inputs-and-results)
+3. [Finding elements](#3-finding-elements)
+4. [Acting on the page](#4-acting-on-the-page)
+5. [Reading the page](#5-reading-the-page)
+6. [Waiting](#6-waiting)
+7. [Checks and errors](#7-checks-and-errors)
+8. [Tabs, popups, dialogs, frames and files](#8-tabs-popups-dialogs-frames-and-files)
+9. [The network](#9-the-network)
+10. [The browser session](#10-the-browser-session)
+11. [Screenshots and other artifacts](#11-screenshots-and-other-artifacts)
+12. [Logging](#12-logging)
+13. [Secrets](#13-secrets)
+14. [Running scripts on your machine](#14-running-scripts-on-your-machine)
+15. [Running scripts on the job service](#15-running-scripts-on-the-job-service)
+16. [Using nauto from your own code](#16-using-nauto-from-your-own-code)
+17. [Debugging](#17-debugging)
+18. [API reference](#18-api-reference)
+19. [Moving from `.nauto` scripts](#19-moving-from-nauto-scripts)
+
+## 1. Tasks
+
+A **task** is a function decorated with `@nauto.task`:
+
+- its **first parameter receives the page**: a fresh, isolated browser session for every
+  run, with its own cookies and storage;
+- its **other parameters are its inputs**;
+- what it **returns is the run's result**.
+
+Calling a task calls the function unchanged, so a task can use other tasks' functions,
+and you can unit-test it by passing your own page.
 
 ```python
-"""Checks the home page."""
-workflow("home-check", env="QA", variables={"base_url": "https://example.com"})
+import nauto
 
-goto("${base_url}/")
-assert_title("Example Domain")
+
+def log_in(page: nauto.Page, user: str, password: str) -> None:
+    """A plain helper: tasks call it like any function."""
+    page.goto("https://shop.example.com/login")
+    page.fill("#user", user)
+    page.fill("#password", password)
+    page.click("button[type=submit]")
+    page.wait_for_url("*/account")
+
+
+@nauto.task(retries=2, timeout=120)
+def order_history(page: nauto.Page, user: str) -> list[dict[str, str]]:
+    """Download a customer's order history."""
+    log_in(page, user, nauto.secret("SHOP_PASSWORD"))
+    page.click("text=Orders")
+    return page.table("#orders")
 ```
 
-`env` groups workflows (the job service's catalog needs one; scripts created in the web UI
-get `CUSTOM` when they do not set it). `variables` are defaults for `${...}` templates;
-values passed at run time (`--var`, data rows) override them.
-
-**Several workflows.** Use `with workflow(...)` blocks. Then every step must be inside a
-block, blocks cannot be nested, and names must be unique. Blocks may be generated by loops
-and functions. The module docstring describes every workflow that does not set its own
-`description=`.
-
-```python
-"""Smoke tests for two pages."""
-
-PAGES = {"home": "/", "about": "/about"}
-
-for name, path in PAGES.items():
-    with workflow(f"smoke-{name}", env="QA"):
-        goto(f"https://example.com{path}")
-        assert_visible("body")
-```
-
-Workflows of one job run in order in the same browser context (sharing cookies and
-storage), which is how a "login" workflow can prepare a session for later ones.
-
-## 4. Actions
-
-An action call records one step. Call actions **as statements**: they produce no value.
-
-<!-- error: runs in the browser and returns no value -->
-```python
-title = goto("https://example.com")
-```
-
-Arguments follow each action's signature: positional arguments in the order shown below
-(`[...]` marks ones you may leave out), keyword arguments for anything else. Every action
-also takes four options:
+`@nauto.task` options:
 
 | Option | Meaning |
 |---|---|
-| `label="..."` | A name for the step in logs and reports. |
-| `timeout=5` | Seconds this step may take (default: 10, or 30 for navigation). |
-| `optional=True` | A failure is recorded as `ignored` and the workflow continues. |
-| `retries=2` | Re-attempt a failing step (browser errors only) with a short backoff. |
+| `retries=2` | Start a failed run again, in a fresh browser session, up to this many times. |
+| `timeout=120` | Seconds one run may take (overrides the runner's `job_timeout`). |
+| `name="..."` | A name other than the function's (letters, digits, `_`, `-`, `.`). |
+
+A script may define several tasks; you then pick one with `--task NAME` (or in the web
+UI). Tasks must be defined at the top level of the file with the decorator, which is how
+the job service finds them without running the script.
+
+**`async def` tasks** receive an `AsyncPage` with the same methods as coroutines:
 
 ```python
-goto("https://example.com/login", label="open login", timeout=20)
-fill("#user", "ada")
-press("#user", "Tab")
-click("#cookie-banner .accept", optional=True)
-click("button[type=submit]", retries=2)
-click("#menu", button="right", modifiers=["Shift"])
-select("#country", text="Canada")
-wait_for(".spinner", "hidden")
-assert_url("*/dashboard")
+import nauto
+
+
+@nauto.task
+async def headline(page: nauto.AsyncPage, url: str = "https://example.com") -> str:
+    await page.goto(url)
+    return await page.text("h1")
 ```
 
-| Action | Does |
+**`if __name__ == "__main__": nauto.main()`** gives the script its own command line, so
+`python script.py` runs it (with the options of `nauto run`). It does nothing when the
+script is loaded by `nauto run` or the job service.
+
+A script can import modules: installed packages, and modules next to it (on the job
+service, other scripts in its library). Code at the top level of the script runs once per
+process, so keep it to definitions and cheap setup.
+
+## 2. Inputs and results
+
+Inputs come from Python (`nauto.run(task, {"name": "Ada"})`), the command line (`--var
+name=Ada`), a data file (one run per row: `--data people.csv`) or the job service's run
+dialog. Values that arrive as text are converted to the parameter's annotated type:
+
+| Annotation | Accepted text |
 |---|---|
-| `goto(url)` | Navigate to a URL (subject to the network policy). |
-| `reload()` | Reload (refresh) the current page. |
-| `back()` | Go back one entry in the session history. |
-| `forward()` | Go forward one entry in the session history. |
-| `click([selector])` | Click an element (left, right or middle button) or a page coordinate. |
-| `double_click([selector])` | Double-click an element or a page coordinate. |
-| `hover(selector)` | Move the mouse over an element. |
-| `mouse_move(x, y)` | Move the mouse to page (viewport) coordinates. |
-| `mouse_down([selector])` | Press a mouse button (over an element if given) without releasing it. |
-| `mouse_up([selector])` | Release a mouse button (over an element if given). |
-| `drag(selector, dx, dy)` | Drag an element by a pixel offset (press, move, release). |
-| `drag_and_drop(source, target)` | Drag one element onto another (fires HTML5 drag-and-drop events). |
-| `scroll([selector])` | Scroll an element into view, or scroll the page with the mouse wheel. |
-| `type([selector], text)` | Type text key by key (into an element if given, else the focused element). |
-| `fill(selector, value)` | Replace an input's value in one operation (fires `input`). |
-| `clear(selector)` | Clear an input's value. |
-| `press([selector], key)` | Press a key or chord such as `Enter` or `Control+A`. |
-| `key_down(key)` | Hold a key down (pair with `key_up`). |
-| `key_up(key)` | Release a held key. |
-| `select(selector, [value])` | Choose an option of a `<select>` by value, visible text or index. |
-| `check(selector)` | Check a checkbox or radio button. |
-| `uncheck(selector)` | Uncheck a checkbox. |
-| `focus(selector)` | Focus an element. |
-| `dispatch(selector, event)` | Dispatch a DOM event (`change`, `blur`, custom events, ...) on an element. |
-| `sleep(seconds)` | Pause for a fixed number of seconds (prefer the condition-based waits). |
-| `wait_for(selector, [state])` | Wait until an element is attached, detached, visible or hidden. |
-| `wait_for_url(url)` | Wait until the page URL matches a pattern (`*` matches any characters). |
-| `wait_for_load_state([state])` | Wait for a load state; `networkidle` waits for 500 ms without network traffic. |
-| `assert_visible(selector)` | Assert that an element becomes visible. |
-| `assert_hidden(selector)` | Assert that an element is hidden or absent. |
-| `assert_text(selector, text)` | Assert an element's text (substring by default). |
-| `assert_value(selector, value)` | Assert an input's current value. |
-| `assert_url(url)` | Assert the page URL (`*` matches any characters). |
-| `assert_title(title)` | Assert the page title (substring by default). |
-| `assert_count(selector, count)` | Assert how many elements match a selector. |
-| `extract(selector, into)` | Read an element's text (or attribute) into a variable. |
-| `log(message)` | Write a message to the job's log and outputs (and optionally store it). |
-| `set(name, value)` | Set a variable for later steps. |
-| `snapshot([name])` | Save the page's HTML as an artifact. |
-| `screenshot([name])` | Save a PNG screenshot of the page or one element as an artifact. |
+| `str` | anything |
+| `int`, `float` | `42`, `-1.5` |
+| `bool` | `true`/`false`, `yes`/`no`, `on`/`off`, `1`/`0` |
+| `list[str]`, `tuple[int, ...]`, `set[str]` | `a, b, c` or a JSON array `["a,b", "c"]` |
+| `dict[str, int]` | a JSON object |
+| `Literal["fast", "careful"]` | one of the listed values |
+| an `Enum` | a member's name or value |
+| `Path`, `date`, `datetime`, `time` | a path; ISO formats such as `2026-12-11`, `14:30` |
+| `X \| None` | as `X`; empty, `none` or `null` give `None` |
 
-Every field of every action (defaults, which fields accept `${...}`) is listed by
-`nauto actions <name>`, in the web UI's **Reference** panel and in the
-[README's action reference](../README.md#action-reference).
+Without an annotation the value stays text. Inputs are checked before any browser starts:
+a missing required input, an unknown name or a value of the wrong type stops the run with
+a message such as `order_history() needs a value for user`. A task that takes
+`**inputs` accepts any input name.
 
-**Aliases:** `navigate` → `goto`, `refresh` → `reload`, `right_click` and `context_click`
-→ `click(button="right")`, `pause` → `sleep`, `wait_for_selector` → `wait_for`,
-`select_option` → `select`, `print` and `echo` → `log`, `warn` → `log(level="warning")`.
+**Results.** What the task returns is converted to JSON-compatible data (dataclasses,
+pydantic models, paths and dates included) and becomes the run's `value`: printed by
+`nauto run`, shown in the web UI's results table, and available as
+`nauto.run(...).value` in code. Secrets are masked in it.
 
-**Selectors** are Playwright selectors: CSS by default (`#id`, `.class`,
-`form input[name=q]`), or `text=Sign in`, `role=button[name="Save"]`, and XPath
-(strings starting with `/`, `(` or `..`). Actions use the first matching element and wait
-for it to be visible, stable and enabled.
+## 3. Finding elements
 
-## 5. Values and expressions
+Most page methods take a **selector** and act on the **first** element it matches.
+Selectors are [Playwright selectors](https://playwright.dev/python/docs/locators):
 
-**Types:** `str`, `int`, `float`, `bool`, `None`, `list`, `tuple` and `dict` (string keys).
-Sets, bytes and complex numbers are not supported.
-
-```python
-USERS = [{"name": "ada", "age": 36}, {"name": "alan", "age": 41}]
-MAX_AGE = 40
-adults = [user["name"] for user in USERS if user["age"] < MAX_AGE]   # ['ada']
-by_name = {user["name"]: user["age"] for user in USERS}               # {'ada': 36, ...}
-first, *rest = ["a", "b", "c"]                                        # 'a', ['b', 'c']
-label = "senior" if by_name["alan"] > 40 else "junior"
-
-log(f"{len(adults)} adult(s): {', '.join(adults)}; alan is {label}")
-log(str([7 // 2, 7 % 3, 2 ** 10, 7 / 2, -7 // 2]))     # [3, 1, 1024, 3.5, -4]
-log(str(["sub" in "substring", 2 in [1, 2], "k" in {"k": 1}, 0 < 5 < 10]))
-log(str(["hello"[1:4], "hello"[::-1], [1, 2, 3, 4][::2], (1, 2)[-1]]))
-log(str([None is None, "" or "fallback", 0 and 5, not []]))
-```
-
-| Kind | Supported |
+| Selector | Matches |
 |---|---|
-| Arithmetic | `+ - * / // % **` (`**` and repetition are size-checked), unary `- + ~` |
-| Strings | `+` and `*` repetition, quotes of all kinds, `"""triple"""`, `r"raw"`, `f"..."` |
-| Comparison | `== != < <= > >=` (chains such as `0 < x < 10` work), `in`, `not in` |
-| Identity | `is` / `is not`, only with `None`, `True` or `False` |
-| Logic | `and`, `or`, `not` (short-circuit, returning an operand as in Python) |
-| Conditional | `a if condition else b` |
-| Collections | indexing and slicing (negative indexes, steps), `[*a, *b]`, `{**a, "k": v}` |
-| Comprehensions | list, dict and generator comprehensions, with several `for` and `if` clauses |
+| `#submit`, `.card > a`, `input[name=q]` | CSS (the default) |
+| `text=Sign in` | an element containing that text |
+| `role=button[name="Save"]` | by accessibility role and name |
+| `xpath=//td[2]`, `//td[2]` | XPath (strings starting with `/`, `(` or `..` are XPath) |
+| `.card >> text=Buy` | chaining: search inside the previous match |
 
-**f-strings** support conversions (`!r`, `!s`, `!a`) and format specs such as `{x:.2f}`,
-`{n:03d}`, `{v:>10}`, `{n:,}`, `{n:x}` and `{ratio:.0%}`. `%`-formatting and
-`.format()` are not available. Use f-strings.
+Before acting, nauto waits for the element to be attached, visible, stable, enabled and
+able to receive events, up to the action's timeout. That is why scripts rarely need
+explicit waits.
 
-## 6. Variables and scope
-
-Assignment works as in Python: `x = 1`, `a, b = b, a`, `total += n`, `items[0] = "x"`,
-`config["key"] = "v"`, and annotated `count: int = 0` (annotations are ignored).
-
-Scopes follow Python's rules:
-- Loops and `if` blocks do not create a scope.
-- Functions have their own local scope and can read variables of enclosing scopes.
-- A name assigned anywhere inside a function is local to the whole function. There is no
-  `global` or `nonlocal`, so return values instead of updating module variables.
-
-<!-- error: local variable 'count' is used before it is assigned -->
-```python
-count = 0
-
-def bump():
-    count += 1      # count is local to bump(), and unassigned here
-
-bump()
-```
+`page.find(selector)` gives an **element** handle and `page.all(selector)` every current
+match. Handles are looked up again on every use, so they keep working while the page
+changes. They have the same actions without the selector, plus `find`, `all`, `texts`,
+`count` and `extract` to search inside them:
 
 ```python
-count = 0
+import nauto
 
 
-def bumped(value):
-    return value + 1
-
-
-count = bumped(count)
-log(f"count is {count}")
+@nauto.task
+def products(page: nauto.Page) -> list[dict[str, object]]:
+    page.goto("https://shop.example.com/")
+    found = []
+    for card in page.all(".product"):
+        found.append(
+            {
+                "name": card.find("h2").text(),
+                "price": card.find(".price").text(),
+                "url": card.find("a").attr("href"),
+                "tags": card.texts(".tag"),
+            }
+        )
+    page.find("#basket").click()
+    return found
 ```
 
-Names of actions (`click`, `goto`, ...) and `workflow` cannot be assigned or redefined.
-Names starting with `__` are not allowed. Built-in function names such as `len` may be
-shadowed, as in Python.
+Elements can also be found by what users see: `page.get_by_text("Sign in")`,
+`page.get_by_role("button", name="Save")`, `page.get_by_label("Email")`,
+`page.get_by_placeholder("Search")` and `page.get_by_test_id("checkout")`.
 
-## 7. Control flow
-
-`if`/`elif`/`else`, `for`/`else`, `while`/`else`, `break`, `continue`, `pass` and
-`assert` work as in Python. Remember that they run at compile time: they choose which
-steps to record.
+## 4. Acting on the page
 
 ```python
-ENV = "staging"
-HOSTS = {"prod": "https://example.com", "staging": "https://staging.example.com"}
-SECTIONS = ["news", "sport", "weather", "archive"]
+import nauto
 
-if ENV not in HOSTS:
-    log(f"unknown env {ENV}", level="error")
-elif ENV == "prod":
-    goto(HOSTS[ENV])
-else:
-    goto(HOSTS[ENV] + "/?preview=1")
 
-for index, section in enumerate(SECTIONS, start=1):
-    if section == "archive":
-        break                      # stop before the archive
-    click(f"nav a[href='/{section}']")
-    assert_url(f"*/{section}")
-    log(f"section {index} checked")
-else:
-    log("all sections checked")    # only when the loop did not break
+@nauto.task
+def actions(page: nauto.Page) -> None:
+    # navigation
+    page.goto("https://example.com/form", wait_until="domcontentloaded")
+    page.back()
+    page.forward()
+    page.reload()
 
-attempt = 0
-while attempt < 3:
-    attempt += 1
-    click("#load-more", optional=True)
+    # the mouse
+    page.click("#menu")
+    page.click("#menu", button="right", modifiers=["Shift"])
+    page.click("#canvas", position=(10, 20))
+    page.double_click(".editable")
+    page.right_click("#context")
+    page.hover("#tooltip-target")
+    page.drag_to("#card", "#done")
 
-assert len(SECTIONS) > 0, "configure at least one section"
+    # text and forms
+    page.fill("#name", "Ada")  # replaces the value at once
+    page.type("#search", "playwright", delay=0.05)  # key by key, like a person
+    page.press("#search", "Enter")
+    page.clear("#name")
+    page.select("#country", "gb")  # by value; also label="United Kingdom" or index=2
+    page.check("#agree")
+    page.uncheck("#newsletter")
+    page.set_checked("#terms", True)
+    page.upload("#avatar", "me.png")
+    page.focus("#email")
+    page.blur("#email")
+    page.fill_form({"#name": "Ada", "#country": "gb", "#agree": True}, submit="#go")
+
+    # the keyboard, wherever the focus is
+    page.press_key("Escape")
+    page.type_text("hello")
+    page.key_down("Shift")
+    page.key_up("Shift")
+
+    # the mouse by coordinates, and scrolling
+    page.mouse_move(100, 200, steps=5)
+    page.mouse_down()
+    page.mouse_up()
+    page.mouse_click(300, 40)
+    page.scroll_by(0, 800)
+    page.scroll_into_view("#footer")
+    page.scroll_to_bottom(max_scrolls=10)  # infinite-scroll lists
+    page.set_viewport(390, 844)
+
+    # DOM events
+    page.dispatch("#field", "change")
+    page.dispatch("#widget", "app:refresh", {"reason": "test"})  # a CustomEvent with detail
 ```
 
-`assert` checks your script while it compiles: a false assertion stops compilation with
-`assertion failed: <message>`. To check the *page*, use the `assert_*` actions.
+`fill()` and `type()` never log the text they enter. Every action accepts `timeout=`
+(seconds).
 
-## 8. Functions
-
-Define reusable steps with `def`. Calling a function records its steps at the call site,
-so a function works like a macro. Functions may also compute and return values.
+## 5. Reading the page
 
 ```python
-BASE = "https://shop.example.com"
+import nauto
 
 
-def url(path: str) -> str:
-    """Absolute URL of a shop page."""
-    return BASE + path
-
-
-def login(user: str, password: str = "${password}", *, remember: bool = False) -> None:
-    """Log in with the given credentials."""
-    goto(url("/login"))
-    fill("#user", user)
-    fill("#password", password)
-    if remember:
-        check("#remember-me")
-    click("button[type=submit]")
-    wait_for_url(url("/account*"))
-
-
-def make_buyer(item: str):
-    def buy(quantity: int) -> None:
-        goto(url(f"/items/{item}"))
-        fill("#quantity", str(quantity))
-        click("#add-to-cart")
-
-    return buy
-
-
-login("ada", remember=True)
-make_buyer("teapot")(2)
+@nauto.task
+def read(page: nauto.Page) -> dict[str, object]:
+    page.goto("https://shop.example.com/")
+    return {
+        "title": page.title(),
+        "url": page.url,
+        "heading": page.text("h1"),  # waits for the element to exist
+        "prices": page.texts(".price"),  # every match, no waiting
+        "first_link": page.attr("a", "href"),
+        "skus": page.attrs(".product", "data-sku"),
+        "query": page.value("input[name=q]"),
+        "cards": page.count(".product"),
+        "has_banner": page.exists("#banner"),
+        "banner_visible": page.is_visible("#banner"),
+        "can_order": page.is_enabled("#order"),
+        "opted_in": page.is_checked("#newsletter"),
+        "markup": page.html("#basket"),
+        "links": page.links("nav a"),  # [{"text": ..., "url": absolute URL}]
+        "stock": page.table("#stock"),  # [{"Item": ..., "Price": ...}]
+        "cells": page.table_rows("#stock"),  # [["Item", "Price"], ...]
+        "page_html": page.content(),
+        "width": page.evaluate("window.innerWidth"),
+    }
 ```
 
-Supported: positional and keyword arguments, defaults (evaluated once, when the function
-is defined, as in Python), keyword-only parameters after `*`, type annotations (ignored),
-docstrings, `return`, nested functions and closures, and recursion up to 32 calls deep.
-Not supported: `*args`, `**kwargs`, decorators, `lambda`, generators (`yield`) and
-`async`.
+**`extract()`** reads structured data in one call. Each value of the schema is a selector
+(the first match's text, or `None`), a selector in a list (every match), `nauto.each(...)`
+(one dict per match, its selectors relative to the match) or a nested dict. End a
+selector with `::attr(name)` for an attribute or `::html` for inner HTML:
 
-## 9. Built-in functions and methods
+```python
+import nauto
 
-| Function | Notes |
+
+@nauto.task
+def catalogue(page: nauto.Page) -> dict[str, object]:
+    page.goto("https://shop.example.com/")
+    return page.extract(
+        {
+            "title": "h1",
+            "tags": [".tag"],
+            "seller": {"name": ".seller .name", "rating": ".seller .stars::attr(data-score)"},
+            "products": nauto.each(
+                ".product",
+                {"name": "h2", "price": ".price", "url": "a::attr(href)", "badges": [".badge"]},
+            ),
+        }
+    )
+```
+
+`extract()`, `texts()`, `attrs()`, `count()`, `links()` and `exists()` read the page as it
+is, without waiting: wait for late content first (section 6).
+
+## 6. Waiting
+
+Actions and `assert_*` checks wait by themselves. When something must happen first:
+
+```python
+import nauto
+
+
+@nauto.task
+def waits(page: nauto.Page) -> None:
+    page.goto("https://example.com/dashboard")
+    page.wait_for(".spinner", "detached")  # visible (default), hidden, attached, detached
+    page.wait_for_text("Ready")
+    page.click("#next")
+    page.wait_for_url("*/step-2")  # * matches anything; or re.compile(...)
+    page.wait_for_load("networkidle")
+    page.wait_until(lambda: page.count(".row") >= 10, timeout=20, message="ten rows")
+    if page.exists("#cookie-banner", timeout=2):  # wait up to 2 s, without failing
+        page.click("#cookie-banner .accept")
+    page.wait(0.5)  # a fixed pause: a last resort
+```
+
+Timeouts are in seconds. The defaults are 10 s for actions and checks (`step_timeout`) and
+30 s for navigations (`navigation_timeout`); see `nauto run --timeout`.
+
+## 7. Checks and errors
+
+`assert_*` methods retry until they pass or their timeout runs out, which makes them
+reliable on pages that change:
+
+```python
+import re
+
+import nauto
+
+
+@nauto.task
+def checks(page: nauto.Page) -> None:
+    page.goto("https://example.com/")
+    page.assert_title("Example Domain")
+    page.assert_url("https://example.com/*")
+    page.assert_visible("h1")
+    page.assert_hidden("#error")
+    page.assert_text("h1", "Example")  # contains
+    page.assert_text("h1", "Example Domain", exact=True)
+    page.assert_text("p", re.compile(r"illustrative"))
+    page.assert_value("#q", "")
+    page.assert_checked("#remember", False)
+    page.assert_count("a", 1)
+    assert page.count("p") >= 1  # plain asserts work too (without retrying)
+```
+
+When something goes wrong, nauto raises its own exceptions with a short message naming
+the action and selector:
+
+| Exception | When |
 |---|---|
-| `len(x)` | strings, lists, tuples, dicts |
-| `str(x)`, `int(x)`, `float(x)`, `bool(x)` | conversions (`int("42")`, `float("1.5")`, `str(3)`) |
-| `abs(x)`, `round(x, [digits])` | numbers |
-| `min(...)`, `max(...)` | several arguments or one iterable; `default=` for empty iterables |
-| `sum(iterable)` | numbers |
-| `range([start], stop, [step])` | up to 10,000 items |
-| `enumerate(iterable, start=0)`, `zip(a, b, ...)`, `reversed(x)` | |
-| `sorted(iterable, reverse=False)` | no `key=` |
-| `list(x)`, `tuple(x)`, `dict(...)` | conversions and copies |
-| `any(iterable)`, `all(iterable)` | |
-| `var(name)` | the template `"${name}"` for a run-time variable (see below) |
-| `print(*values, sep=" ")` | records a `log` step with the values joined by `sep` |
+| `nauto.TimeoutError` | an action or wait did not finish in time (also a built-in `TimeoutError`) |
+| `nauto.ActionError` | any other browser failure: navigation error, detached element, closed page |
+| `nauto.CheckError` | an `assert_*` check still failed at its timeout (also an `AssertionError`) |
+| `nauto.PolicyViolationError` | a URL blocked by the network policy |
 
-Methods can be called on strings, lists and dicts (other attribute access is not allowed):
+An exception that escapes the task fails the run: the result records the error (for
+example `TimeoutError: click #buy: timed out after 10s (shop.py:14)`), the script's part
+of the traceback and a failure screenshot. Catch exceptions to handle optional parts:
 
-| Type | Methods |
+```python
+import nauto
+
+
+@nauto.task
+def resilient(page: nauto.Page) -> str:
+    page.goto("https://example.com/")
+    try:
+        page.click("#newsletter-close", timeout=2)
+    except nauto.TimeoutError:
+        nauto.log("no newsletter popup today")
+    return page.title()
+```
+
+When a run is stopped (its timeout, Ctrl+C, or `--fail-fast`), the task's next browser
+call raises `nauto.TaskCancelledError`. It derives from `BaseException`, so
+`except Exception` does not swallow it.
+
+## 8. Tabs, popups, dialogs, frames and files
+
+```python
+from pathlib import Path
+
+import nauto
+
+
+@nauto.task
+def everything_else(page: nauto.Page) -> dict[str, object]:
+    page.goto("https://shop.example.com/")
+
+    # a page opened by the site (target=_blank, window.open)
+    page.click("#help")
+    help_page = page.browser.next_page()
+    title = help_page.title()
+    help_page.close()
+
+    # a tab of your own, in the same session
+    other = page.browser.new_page()
+    other.goto("https://shop.example.com/basket")
+    other.bring_to_front()
+
+    # alert / confirm / prompt dialogs are dismissed unless you say otherwise
+    page.on_dialog("accept", text="SAVE10")
+    page.click("#coupon")
+
+    # inside an <iframe>
+    checkout = page.frame("#checkout")
+    checkout.fill("#card", "4242 4242 4242 4242")
+    checkout.click("#pay")
+
+    # files
+    page.upload("#attachments", [Path("a.pdf"), Path("b.pdf")])
+    report = page.download("#export")  # clicks, waits for the download, saves it
+    return {"help": title, "dialogs": page.dialogs, "report": report.name}
+```
+
+## 9. The network
+
+```python
+import nauto
+
+
+@nauto.task
+def network(page: nauto.Page) -> dict[str, object]:
+    page.block("image", "font", "media")  # skip what a scraper does not need
+    page.block_urls("*google-analytics*", "*/ads/*")
+    page.set_headers({"Accept-Language": "en-GB"})
+    page.mock("*/api/flags", json={"new_checkout": True})  # canned responses
+
+    # the JSON the page itself fetches
+    page.capture_responses("*/api/search*")
+    page.goto("https://shop.example.com/search?q=tea")
+    results = page.wait_for_response("*/api/search*").json()
+    every = page.responses("*/api/*")
+
+    # your own requests, with the session's cookies
+    profile = page.fetch("https://shop.example.com/api/profile")
+    sent = page.fetch("https://shop.example.com/api/notes", method="POST", json={"text": "hi"})
+    return {
+        "results": results,
+        "captured": len(every),
+        "name": profile.json()["name"],
+        "status": sent.status,
+        "ok": sent.ok,
+        "body": sent.text(),
+    }
+```
+
+Every URL a page or `fetch()` opens must pass the run's **network policy**: `http` and
+`https` only by default, plus host allow and deny lists and private-network blocking when
+configured (the job service blocks private networks unless its operator allows them).
+The policy protects you from the pages you visit; it does not restrict what your own
+Python code does.
+
+## 10. The browser session
+
+`page.browser` is the run's session: one isolated context holding its pages.
+
+```python
+import nauto
+
+
+@nauto.task
+def session(page: nauto.Page) -> list[dict[str, object]]:
+    browser = page.browser
+    browser.add_init_script("window.automated = true")  # runs before every page's scripts
+    browser.grant_permissions(["geolocation"])
+    browser.set_geolocation(51.5072, -0.1276)
+    browser.add_cookies([{"name": "consent", "value": "yes", "url": "https://example.com"}])
+    page.goto("https://example.com/")
+    browser.set_offline(True)
+    browser.set_offline(False)
+    browser.save_state("state.json")  # cookies + local storage, to start signed in later
+    cookies = browser.cookies()
+    browser.clear_cookies()
+    browser.set_headers({"X-Debug": "1"})
+    nauto.log(f"{len(browser.pages)} page(s) open; first: {browser.page.url}")
+    return cookies
+```
+
+Start later runs from a saved state with `--storage-state state.json` (the
+`storage_state` setting): sign in once, reuse the session. The file contains
+credentials: keep it private.
+
+## 11. Screenshots and other artifacts
+
+```python
+import nauto
+
+
+@nauto.task
+def artifacts(page: nauto.Page) -> list[str]:
+    page.goto("https://example.com/")
+    shot = page.screenshot("home")  # the viewport
+    whole = page.screenshot("home-full", full_page=True)
+    part = page.screenshot("heading", selector="h1")
+    pdf = page.pdf("home")  # headless Chromium only
+    html = page.save_html()  # named after the page title
+    element = page.find("h1").screenshot("title")
+    return [str(artifact.path) for artifact in (shot, whole, part, pdf, html, element)]
+```
+
+Each call returns an `Artifact` with its `name`, `kind`, `size`, `path` (on disk) and
+`read_bytes()`. Locally they are written to `./nauto-artifacts/<job id>/` (`--artifacts
+DIR` to change it); a failed run adds a failure screenshot, and `--trace on` a Playwright
+trace. On the job service artifacts live in the worker's scratch directory for the
+duration of the task.
+
+## 12. Logging
+
+```python
+import logging
+
+import nauto
+
+logger = logging.getLogger(__name__)
+
+
+@nauto.task
+def chatty(page: nauto.Page) -> None:
+    nauto.log("starting")  # the job's log and its outputs
+    nauto.log.warning("the shop is slow today")
+    nauto.log.error("the basket total looks wrong")
+    nauto.log.debug("details")
+    print("print() works too")
+    logger.info("and so does the logging module")
+```
+
+`nauto run` prints log lines as they happen, prefixed with the run's name. On the job
+service they stream to the task's log in the web UI (with `print()` and `logging` output
+attributed to the job that wrote it), next to a live screenshot of every running job.
+`nauto.log()` messages also become the run's `outputs`.
+
+## 13. Secrets
+
+```python
+import nauto
+
+
+@nauto.task
+def sign_in(page: nauto.Page, user: str) -> None:
+    page.goto("https://example.com/login")
+    page.fill("#user", user)
+    page.fill("#password", nauto.secret("SHOP_PASSWORD"))
+    page.click("#sign-in")
+```
+
+`nauto.secret(name)` returns the value of the environment variable `NAME` (or
+`NAUTO_SECRET_NAME`), or of a secret given to the run (`--secret NAME`), and fails with a
+clear message when it is not set. From then on the value is masked as `***` in logs,
+step labels, error messages and results. On the job service, operators give workers
+`NAUTO_SECRET_*` variables; they reach scripts and nothing else of the worker's
+configuration does.
+
+## 14. Running scripts on your machine
+
+```bash
+pip install "nauto @ git+https://github.com/edwardyliu/browser-automation.git"
+playwright install chromium              # or use your installed Chrome: --channel chrome
+nauto new check.py                       # a small script to start from
+python check.py                          # a browser window opens
+nauto run check.py --var url=https://example.org --headless
+nauto run signup.py --data people.csv -j 4 --report report.json
+nauto validate signup.py                 # syntax and tasks, without running anything
+```
+
+The browser is **visible** for local runs, except in CI (the `CI` variable is set) and on
+Linux without a display; `--headless`/`--headed` or `NAUTO_HEADLESS` decide explicitly.
+Common options (the same for `python script.py` when it calls `nauto.main()`):
+
+| Option | Meaning |
 |---|---|
-| `str` | `capitalize casefold count endswith find isalnum isalpha isdigit join lower lstrip removeprefix removesuffix replace rstrip split startswith strip title upper zfill` |
-| `list` | `append copy count extend index insert pop` |
-| `dict` | `copy get items keys update values` |
-
-```python
-names = "  ada, ALAN ,grace ".split(",")
-clean = sorted(name.strip().title() for name in names)
-initials = "".join(name[0] for name in clean)
-settings = {"retries": "2"}
-settings.update({"lang": "en"})
-log(f"{clean} {initials} {settings.get('lang', '?')} {'x-1'.removeprefix('x-').zfill(3)}")
-```
-
-## 10. Runtime values: `${...}` templates
-
-Values that only exist at run time are written as `${name}` inside action arguments.
-nauto fills them in just before each step runs, from:
-
-- the workflow's `variables` (defaults);
-- values given to the run: `--var name=value`, rows of `--data rows.csv` (one job per row),
-  the **Variables** and **Data rows** of the web UI's run dialog, or `Job(variables=...)`;
-- values captured by earlier steps: `extract(selector, "name")`, `set("name", "value")`,
-  `log("...", into="name")`;
-- secrets: `--secret NAME` reads the environment variable `NAME` (secrets are redacted from
-  all logs and reports).
-
-```python
-goto("${base_url}/orders")
-extract("#latest-order .id", "order_id")
-click("#latest-order a")
-assert_text("h1", "Order ${order_id}")
-log("checked order ${order_id} for ${user}")
-```
-
-A missing variable fails the step with `undefined variable 'x' (defined: ...)`. Only
-string fields accept templates (selectors, URLs, texts, values, ...);
-`nauto actions <name>` marks them `${...}`.
-
-**f-strings and templates together.** `{...}` in an f-string is filled in at compile time,
-so write a run-time placeholder in an f-string with doubled braces, or use `var()`:
-
-```python
-PREFIX = "order"
-log(f"{PREFIX}: ${{order_id}}")               # → "order: ${order_id}" at run time
-fill("#search", f"{PREFIX} " + var("order_id"))
-```
-
-## 11. Logging
-
-`log(message, level="info", into=None)` records a message. `level` is `debug`, `info`,
-`warning` or `error`; `into` also stores the rendered message in a variable.
-`warn(message)` is `log(message, level="warning")`. `print(...)` works too, and accepts
-`log`'s keywords: `print("total:", n, level="debug")`.
-
-```python
-log("starting checkout", level="debug")
-print("cart has", 3, "items", sep=" ")
-extract(".total", "total")
-log("total is ${total}", into="summary")
-warn("prices are cached for 5 minutes")
-```
-
-Messages appear:
-- in the CLI's output, as `> message` lines under each job;
-- in `JobResult.outputs` and `WorkflowResult.outputs`;
-- in the web UI's live task log, colour-coded by level;
-- in the Python logger `nauto.script`, at their level.
-
-Logging never fails a step.
-
-## 12. Coping with the page at run time
-
-Because the script compiles before the browser starts, decisions about the *page* are
-made with step options instead of `if` and `try`:
-
-| Situation | Use |
-|---|---|
-| Something appears late | `wait_for("#results")`, `wait_for_url("*/done")`, `wait_for_load_state("networkidle")`; `assert_*` actions retry until their timeout |
-| A step may legitimately fail | `click("#cookie-banner .accept", optional=True)` |
-| A flaky element | `click("#submit", retries=2)` |
-| A slow page | `timeout=30` on the step, or `--timeout` / `--navigation-timeout` for the run |
-| Different data per run | `${...}` templates with `--var`, `--data` or the web UI's run dialog |
-| Different paths for different cases | separate workflows or jobs, chosen when you run them |
-
-<!-- error: try/except is not supported -->
-```python
-try:
-    click("#popup .close")
-except Exception:
-    pass
-```
-
-## 13. Errors and debugging
-
-Problems are reported with the file, line and column, and often a suggestion:
+| `--task NAME` | The task to run, when the script has several |
+| `--var NAME=VALUE` | An input (repeatable) |
+| `--data FILE` | A CSV, TSV or JSON file: one run per row, the row's values as inputs |
+| `--secret NAME` | Read a secret from the environment and mask it everywhere |
+| `-j N`, `--parallel N` | Runs at the same time (default 4) |
+| `--headed`, `--headless` | Show or hide the browser |
+| `--slow-mo MS` | Pause before each browser operation, to watch |
+| `--browser firefox`, `--channel chrome` | Engine, or an installed Chrome / Edge |
+| `--timeout S`, `--navigation-timeout S`, `--job-timeout S` | Timeouts in seconds |
+| `--trace on`, `--trace retain-on-failure` | Record a Playwright trace per run |
+| `--storage-state FILE` | Start every run signed in, from a file saved with `save_state()` |
+| `--artifacts DIR` | Where screenshots, downloads and traces go (default `./nauto-artifacts`) |
+| `--report FILE`, `--junit FILE` | JSON and JUnit XML reports |
+| `--fail-fast` | Stop starting runs after a failure |
+| `-v`, `-q` | Print every step, or only the summary |
 
 ```text
-checkout.nauto:12:5: name 'slep' is not defined (did you mean 'sleep'?)
-checkout.nauto:3:1: goto() takes at most 1 positional argument(s) (url), got 2
-checkout.nauto:8:9: 'break' outside a loop
-checkout.nauto:20:1: assertion failed: configure at least one section
+$ nauto run signup.py --data people.csv -j 4 --headless
+nauto: signup (6 runs, chromium)
+  [signup[1]] Welcome, Ada Lovelace! (Japan)
+  [signup[2]] Welcome, Alan Turing! (United Kingdom)
+  ...
+PASS  signup[1]    2.31s  -> "Welcome, Ada Lovelace! (Japan)"
+PASS  signup[2]    2.28s  -> "Welcome, Alan Turing! (United Kingdom)"
+...
+6 passed, 0 failed, 0 skipped in 4.87s (concurrency 4, 1 pod(s), headless)
 ```
 
-- `nauto validate file.nauto` compiles without running. The web UI checks scripts as you
-  type and offers **Go to line**.
-- `nauto compile file.nauto` prints the recorded steps, to confirm what your loops and
-  functions produced.
-- At run time, a failing step stops its workflow. The report shows the step, its error
-  and, by default, a failure screenshot. In the web UI, follow the job's live view and log.
+Exit codes: 0 every run passed, 1 a run failed, 2 invalid input or configuration, 130
+interrupted. All settings can also come from `NAUTO_*` environment variables (see the
+README's configuration reference).
 
-## 14. Limits
+## 15. Running scripts on the job service
 
-Scripts may come from untrusted users, so compilation is bounded:
+The job service runs the same scripts at scale: an HTTP API with a web UI, Redis, and
+workers that each drive a pool of browsers (`docker compose up`, see the README).
 
-| Limit | Default |
-|---|---|
-| Script size | 2 MiB |
-| Recorded steps (after unrolling loops) | 10,000 |
-| Workflows per script | 1,000 |
-| Loop iterations, in total | 100,000 |
-| Evaluated statements and expressions, in total | 1,000,000 |
-| Function call depth | 32 |
-| String length | 100,000 characters |
-| List, tuple, dict and `range()` size | 10,000 items |
-| Numbers | magnitude up to 10<sup>15</sup> |
+- **Web UI.** On **Scripts**, write or paste a script (checked as you type: syntax errors
+  with their line, and the tasks it defines with their inputs), save it to the library,
+  and **Run** it: pick the task, fill in its inputs, and optionally paste data rows (one
+  parallel run per row). The **Tasks** page shows every run's progress, live
+  screenshots, logs and returned values.
+- **`nauto submit`.** From your machine: `nauto submit signup.py --data people.csv
+  --server https://nauto.example.com` sends the script, follows its log and prints the
+  results. The access token comes from `NAUTO_API_TOKEN`.
 
-Exceeding one stops compilation with an error. In Python code the limits can be changed:
-`nauto.loads(text, format="dsl", limits=nauto.Limits(max_steps=50_000))`.
+On the service, scripts run **headless** in workers, in a separate process with a
+minimal environment, and pages cannot reach private networks unless the operator allows
+it. Only the job service's operator decides which Python packages are installed (the
+worker image) and which secrets workers hold (`NAUTO_SECRET_*`). A script can import
+modules from the service's script library.
 
-## 15. Security
+Scripts are code: anyone who can submit one can run code on the workers. That is why
+the service requires an access token (`NAUTO_API_TOKEN`), and why it never runs a
+script to find out what it contains: listing, checking and validating use static
+analysis only.
 
-The language is built to be safe with scripts you did not write:
-
-- Scripts are **never executed by Python**. nauto parses them into a syntax tree and
-  interprets an allow-listed subset; nothing reaches `eval`, `exec` or `compile`.
-- No imports, no file, network or environment access, and no attribute access except the
-  string, list and dict methods listed above; names starting with `__` are rejected.
-- Every loop, recursion, string and collection is bounded (see [Limits](#14-limits)), so a
-  script cannot hang or exhaust the compiler.
-- A script's only effect is a list of steps. Those run in an isolated browser context
-  under the runner's network policy (which can, for example, block private networks).
-
-## 16. Differences from Python
-
-- Action calls record steps and return nothing. Code runs before the browser (section 1).
-- Not available: `import`, `class`, `try`/`except`/`raise`, `with` (other than
-  `with workflow(...)`), `lambda`, `yield`, `async`/`await`, `global`/`nonlocal`, `del`,
-  `match`, the walrus operator `:=`, `*args`/`**kwargs` parameters and decorators.
-- Values are limited to `None`, booleans, numbers, strings, lists, tuples and dicts with
-  string keys; there are no sets, bytes or objects.
-- Attributes: only the listed string, list and dict methods.
-- Built-ins are the ones listed in section 9 (for example, `int()` takes one argument and
-  `sorted()` has no `key=`).
-- No `%`-formatting or `.format()`; use f-strings.
-- `assert` checks the script while it compiles.
-- Resource limits apply (section 14).
-
-## 17. Cheat sheet
+## 16. Using nauto from your own code
 
 ```python
-"""Docstring: the workflow's description."""
-workflow("name", env="QA", variables={"base_url": "https://example.com"})  # optional
+import asyncio
 
-STEPS = 3                                   # compile-time constants
-items = [f"#item-{n}" for n in range(1, STEPS + 1)]
+import nauto
+
+script = nauto.load_script("signup.py")  # runs the file's top-level code
+sign_up = script.task("sign_up")
+
+# one run: its return value (raises nauto.TaskFailedError if the run failed)
+greeting = nauto.run(sign_up, {"name": "Ada"}, headless=True).value
+
+# one run per row, three at a time
+report = nauto.run(sign_up, [{"name": "Ada"}, {"name": "Alan"}], parallel=3, slow_mo=100)
+print(report.passed, report.failed, report.values)
+for job in report.jobs:
+    print(job.name, job.status.value, job.value, job.error, job.outputs)
+
+# a session without a task: the same Page API
+with nauto.browser(headless=True) as browser:
+    browser.page.goto("https://example.com/")
+    print(browser.page.title())
 
 
-def open_page(path="/"):                    # reusable steps
-    goto("${base_url}" + path)              # ${...}: filled in at run time
+# async code: an async session, or the runner (also for many jobs)
+async def main() -> None:
+    async with nauto.async_browser(headless=True) as session:
+        await session.page.goto("https://example.com/")
+    jobs = nauto.Job.task_matrix(sign_up, [{"name": "Grace"}, {"name": "Barbara"}])
+    async with nauto.Runner(nauto.RunnerConfig(concurrency=2)) as runner:
+        async for result in runner.stream(jobs):
+            print(result.name, result.value)
 
 
-open_page("/list")
-for selector in items:                      # unrolled into steps
-    click(selector, optional=True)          # options: label, timeout, optional, retries
-wait_for("#done", "visible", timeout=15)
-assert_text("#done", "Finished")
-extract("#count", "count")                  # capture page text for later steps
-log("saw ${count} items", level="info")     # log levels: debug, info, warning, error
-if STEPS > 2:                               # decided at compile time
-    screenshot("many-items")
+asyncio.run(main())
 ```
+
+`nauto.run()` and `nauto.browser()` take any `RunnerConfig` field by keyword
+(`slow_mo=200`, `trace="on"`, `viewport="1440x900"`). `on_event=` receives live
+`RunEvent` objects: step results, logs, artifacts and live-view frames.
+
+## 17. Debugging
+
+- **Watch it**: `nauto run script.py --headed --slow-mo 300`.
+- **Trace it**: `nauto run script.py --trace retain-on-failure`, then
+  `playwright show-trace nauto-artifacts/<job id>/001-trace.zip` to step through every
+  action with DOM snapshots, network requests and console output.
+- **Read the failure**: the summary line names the failed action and selector; `-v`
+  prints every step; the failure screenshot is in the artifacts directory; the traceback
+  shows only your script's frames.
+- **Try selectors** in an interactive session: `with nauto.browser() as b:` in a Python
+  shell, then `b.page.goto(...)`, `b.page.count(".card")`.
+- **On the job service**: open the task, pick the job, and watch its live view and log.
+
+## 18. API reference
+
+Every method below is documented in the code (`help(nauto.Page.click)`) and in the web
+UI's **Reference** drawer.
+
+**`nauto`**
+
+| Name | Purpose |
+|---|---|
+| `nauto.task` | Mark a function as a task (`retries`, `timeout`, `name`). |
+| `nauto.log(message)` | Log to the job (also `.debug`, `.info`, `.warning`, `.error`). |
+| `nauto.secret(name)` | Read a secret and mask it everywhere. |
+| `nauto.each(selector, schema)` | A repeated group in `extract()`. |
+| `nauto.run(task, rows)` | Run a task locally and return the report. |
+| `nauto.main()` | Give a script its own command line. |
+| `nauto.browser()`, `nauto.async_browser()` | A session outside tasks. |
+| `nauto.load_script(path)` | Load a script and its tasks. |
+
+**`Page`** (and **`Frame`**, which has the selector-based methods inside an iframe)
+
+| Group | Methods |
+|---|---|
+| Navigation | `goto`, `back`, `forward`, `reload`, `url`, `title`, `content` |
+| Finding | `find`, `all`, `frame`, `get_by_text`, `get_by_role`, `get_by_label`, `get_by_placeholder`, `get_by_test_id` |
+| Actions | `click`, `double_click`, `right_click`, `hover`, `fill`, `type`, `press`, `clear`, `check`, `uncheck`, `set_checked`, `select`, `upload`, `focus`, `blur`, `scroll_into_view`, `drag_to`, `dispatch`, `fill_form` |
+| Keyboard and mouse | `press_key`, `type_text`, `key_down`, `key_up`, `mouse_move`, `mouse_down`, `mouse_up`, `mouse_click`, `scroll_by`, `scroll_to_bottom`, `set_viewport` |
+| Reading | `text`, `texts`, `html`, `attr`, `attrs`, `value`, `count`, `exists`, `is_visible`, `is_enabled`, `is_checked`, `table`, `table_rows`, `links`, `extract`, `evaluate` |
+| Waiting | `wait_for`, `wait_for_text`, `wait_for_url`, `wait_for_load`, `wait_until`, `wait` |
+| Checks | `assert_visible`, `assert_hidden`, `assert_text`, `assert_value`, `assert_checked`, `assert_count`, `assert_url`, `assert_title` |
+| Artifacts | `screenshot`, `pdf`, `save_html`, `download` |
+| Network | `block`, `block_urls`, `mock`, `set_headers`, `fetch`, `capture_responses`, `responses`, `wait_for_response` |
+| Dialogs and tabs | `on_dialog`, `dialogs`, `browser`, `bring_to_front`, `close`, `is_closed` |
+
+**`Element`** (from `find`, `all`, `get_by_*`): `click`, `double_click`, `right_click`,
+`hover`, `fill`, `type`, `press`, `clear`, `check`, `uncheck`, `set_checked`, `select`,
+`upload`, `focus`, `blur`, `scroll_into_view`, `drag_to`, `dispatch`, `wait_for`,
+`screenshot`, `text`, `html`, `attr`, `value`, `exists`, `is_visible`, `is_enabled`,
+`is_checked`, `box`, `evaluate`, `find`, `all`, `count`, `texts`, `extract`,
+`assert_visible`, `assert_hidden`, `assert_text`, `assert_value`, `assert_checked`.
+
+**`Browser`** (`page.browser`): `page`, `pages`, `new_page`, `next_page`, `cookies`,
+`add_cookies`, `clear_cookies`, `save_state`, `set_headers`, `set_offline`,
+`grant_permissions`, `set_geolocation`, `add_init_script`.
+
+**`Response`** (from `fetch` and captures): `url`, `status`, `headers`, `body`, `method`,
+`ok`, `text()`, `json()`.
+
+The async classes (`AsyncPage`, `AsyncElement`, `AsyncFrame`, `AsyncBrowser`) have the same
+methods as coroutines, plus `playwright_page`, `playwright_context` and `locator` to reach
+Playwright's own objects.
+
+## 19. Moving from `.nauto` scripts
+
+nauto 2.0's preview had a Python-like scripting language (`.nauto` files) that recorded
+steps before running them. Scripts are now real Python, so actions return values and you
+can branch on what the page shows. Rewrite a `.nauto` file as a task:
+
+| `.nauto` | Python script |
+|---|---|
+| `workflow("checkout", variables={"sku": "A1"})` | `@nauto.task` on `def checkout(page, sku="A1"):` |
+| `goto("${base}/cart")` | `page.goto(f"{base}/cart")` |
+| `click("#buy")`, `fill("#q", "tea")`, `select("#c", text="Japan")` | `page.click("#buy")`, `page.fill("#q", "tea")`, `page.select("#c", label="Japan")` |
+| `extract("#total", "total")` then `${total}` | `total = page.text("#total")` |
+| `log("done")`, `warn("slow")` | `nauto.log("done")`, `nauto.log.warning("slow")` |
+| `sleep(1)`, `wait_for_load_state("networkidle")` | `page.wait(1)`, `page.wait_for_load("networkidle")` |
+| `snapshot()` | `page.save_html()` |
+| `click("#x", optional=True)` | `try: page.click("#x", timeout=2)` / `except nauto.TimeoutError: pass` |
+| `--var name=value`, data rows | the same: they become the task's inputs |
+
+JSON, XML and CSV workflows are unchanged (see the README).

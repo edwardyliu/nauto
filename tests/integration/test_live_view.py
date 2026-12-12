@@ -4,9 +4,9 @@ from __future__ import annotations
 
 import pytest
 
-import nauto
 from nauto import Job, RunEvent, Runner
 from tests.integration.conftest import failures, integration_config
+from tests.support import flow
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio(loop_scope="session")]
 
@@ -18,7 +18,7 @@ goto("${base}/observe")
 sleep(1.5)
 assert_title("mutations: 0")
 """
-    (workflow,) = nauto.loads(source, format="dsl", name="live")
+    workflow = flow(source, "live")
     events: list[RunEvent] = []
     config = integration_config(live_view_interval=0.25, live_view_quality=40)
     async with Runner(config, on_event=events.append) as live:

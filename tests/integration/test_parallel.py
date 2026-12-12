@@ -13,12 +13,9 @@ from nauto.engine.backend import DriverOutput, PageDriver
 from nauto.engine.playwright_backend import PlaywrightBackend, PlaywrightSession
 from nauto.ir import Step
 from tests.integration.conftest import failures, integration_config
+from tests.support import flow
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio(loop_scope="session")]
-
-
-def flow(source: str, name: str) -> nauto.Workflow:
-    return nauto.loads(source, format="dsl", name=name)[0]
 
 
 SET_COOKIE = flow(
@@ -80,8 +77,8 @@ class _CrashingDriver:
 
 
 class _CrashingBackend(PlaywrightBackend):
-    async def open_session(self, browser: Any) -> PlaywrightSession:
-        session = await super().open_session(browser)
+    async def open_session(self, browser: Any, *, downloads: bool = False) -> PlaywrightSession:
+        session = await super().open_session(browser, downloads=downloads)
         session._driver = _CrashingDriver(session.driver, browser)  # type: ignore[assignment]
         return session
 

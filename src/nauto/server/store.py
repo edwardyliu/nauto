@@ -39,13 +39,37 @@ __all__ = [
     "ACTIVE",
     "HEARTBEAT_INTERVAL",
     "STALE_AFTER",
+    "JobInfo",
     "TaskPublisher",
     "TaskStatus",
     "TaskStore",
+    "describe_jobs",
     "is_stale",
     "task_log_handler",
     "task_store",
 ]
+
+
+@dataclass(frozen=True)
+class JobInfo:
+    """What the task record shows about a job before it runs."""
+
+    id: str
+    name: str
+    workflows: tuple[str, ...]
+    steps_total: int | None
+    """``None`` for Python tasks, whose steps are not known in advance."""
+
+
+def describe_jobs(jobs: Sequence[Job]) -> list[JobInfo]:
+    """Job descriptions for nauto :class:`~nauto.jobs.Job` objects."""
+    infos = []
+    for job in jobs:
+        counts = [run.step_count for run in job.runs]
+        total = None if any(count is None for count in counts) else sum(c or 0 for c in counts)
+        infos.append(JobInfo(job.id, job.label, tuple(run.name for run in job.runs), total))
+    return infos
+
 
 logger = logging.getLogger("nauto.server.store")
 
@@ -280,16 +304,17 @@ class TaskPublisher:
         )
 
     # ------------------------------------------------------------ producer API
-    def start(self, jobs: Sequence[Job]) -> None:
+    def start(self, jobs: Sequence[Job] | Sequence[JobInfo]) -> None:
         """Mark the task running and list its jobs as queued."""
-        for order, job in enumerate(jobs):
-            self._jobs[job.id] = {
-                "id": job.id,
-                "name": job.label,
+        infos = [job if isinstance(job, JobInfo) else describe_jobs([job])[0] for job in jobs]
+        for order, info in enumerate(infos):
+            self._jobs[info.id] = {
+                "id": info.id,
+                "name": info.name,
                 "order": order,
                 "status": "queued",
-                "workflows": [run.workflow.name for run in job.runs],
-                "steps_total": sum(len(run.workflow.steps) for run in job.runs),
+                "workflows": list(info.workflows),
+                "steps_total": info.steps_total,
                 "steps_done": 0,
                 "step": None,
                 "attempt": 0,

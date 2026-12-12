@@ -1,20 +1,31 @@
 """Exception hierarchy.
 
 Every error raised deliberately by nauto derives from :class:`NautoError`, so library
-users can catch one type. Browser-level failures raised by Playwright are caught by the
-executor and recorded on the step result rather than propagated.
+users can catch one type. In Python scripts, a failed browser action raises
+:class:`ActionError` (or its subclass :class:`TimeoutError`) and a failed ``assert_*``
+check raises :class:`CheckError`; Playwright's own exceptions never reach scripts. In
+JSON/XML/CSV workflows the executor records failures on the step result instead.
 """
 
 from __future__ import annotations
 
+import builtins
+
 __all__ = [
+    "ActionError",
     "BrowserCrashedError",
     "BrowserLaunchError",
+    "CheckError",
     "ConfigError",
+    "InputError",
     "NautoError",
     "ParseError",
     "PolicyViolationError",
+    "ScriptError",
+    "TaskCancelledError",
+    "TaskFailedError",
     "TemplateError",
+    "TimeoutError",
 ]
 
 
@@ -87,3 +98,42 @@ class BrowserLaunchError(NautoError):
 
 class BrowserCrashedError(NautoError):
     """The browser pod hosting a job disconnected while the job was running."""
+
+
+class ActionError(NautoError):
+    """A browser action failed: the element never became actionable, a navigation
+    failed, the page closed, ..."""
+
+
+class TimeoutError(ActionError, builtins.TimeoutError):
+    """A browser action or wait did not finish within its timeout.
+
+    It is also a built-in :class:`TimeoutError`, so ``except TimeoutError`` catches it.
+    """
+
+
+class CheckError(NautoError, AssertionError):
+    """An ``assert_*`` check was still false when its timeout ran out.
+
+    It is also an :class:`AssertionError`.
+    """
+
+
+class InputError(NautoError, ValueError):
+    """A task input is missing, unknown, or cannot be converted to the parameter's type."""
+
+
+class ScriptError(NautoError):
+    """A Python script could not be loaded, or has no task to run."""
+
+
+class TaskFailedError(NautoError):
+    """Raised by :attr:`~nauto.results.RunReport.value` when the task run failed."""
+
+
+class TaskCancelledError(BaseException):
+    """Raised inside a running task when its job was stopped (timeout, Ctrl+C, fail-fast).
+
+    Like :class:`KeyboardInterrupt` it derives from :class:`BaseException`, so a broad
+    ``except Exception`` in a script does not swallow it and the task stops promptly.
+    """

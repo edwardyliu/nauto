@@ -15,8 +15,8 @@ from typing import Any
 import pytest
 import pytest_asyncio
 
-import nauto
 from nauto import Job, JobResult, Runner, RunnerConfig
+from tests.support import flow
 
 BROWSER: Any = os.environ.get("NAUTO_TEST_BROWSER", "chromium")
 CHANNEL = os.environ.get("NAUTO_TEST_CHANNEL") or None
@@ -40,7 +40,7 @@ async def runner() -> AsyncIterator[Runner]:
     runner = Runner(integration_config())
     await runner.start()
     try:
-        probe = await runner.run([nauto.loads('goto("about:blank")', format="dsl")[0]])
+        probe = await runner.run([flow('goto("about:blank")', "probe")])
         if not probe.ok:
             reason = f"no browser available: {probe.jobs[0].error}"
             if os.environ.get("NAUTO_REQUIRE_BROWSER") == "1":
@@ -52,9 +52,10 @@ async def runner() -> AsyncIterator[Runner]:
 
 
 async def run_script(runner: Runner, site: str, source: str, **variables: str) -> JobResult:
-    """Compile a DSL script and run it as one job with ``base`` set to the demo site."""
-    workflows = nauto.loads(source, format="dsl", name="test")
-    report = await runner.run([Job.of(*workflows, variables={"base": site, **variables})])
+    """Build a workflow from action calls and run it as one job with ``base`` set to the
+    demo site."""
+    workflow = flow(source, "test")
+    report = await runner.run([Job.of(workflow, variables={"base": site, **variables})])
     return report.jobs[0]
 
 

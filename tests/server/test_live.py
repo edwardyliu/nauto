@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import logging
 import time
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Mapping
 from pathlib import Path
 from typing import Any
 
@@ -27,7 +27,24 @@ from nauto.server.settings import ServerSettings
 from nauto.server.store import TaskPublisher, TaskStore, task_log_handler, task_store
 from tests.support import FAKE_JPEG, FakeBackend, FakeDriver
 
-HELLO = '"""Say hello."""\ngoto("https://example.com")\nlog("hello ${who}")\n'
+HELLO = json.dumps(
+    {
+        "description": "Say hello.",
+        "steps": [
+            {"action": "goto", "url": "https://example.com"},
+            {"action": "log", "message": "hello ${who}"},
+        ],
+    },
+    indent=2,
+)
+
+
+def doc(*steps: Mapping[str, object], **fields: object) -> str:
+    """A JSON workflow document."""
+    return json.dumps({**fields, "steps": list(steps)})
+
+
+RELOAD = {"action": "reload"}
 
 
 class _Worker(SimpleWorker):
@@ -133,7 +150,7 @@ def test_publisher_tracks_jobs_events_and_frames(connection: fakeredis.FakeRedis
 def _hello() -> list[Any]:
     from nauto.server.catalog import parse_script
 
-    return parse_script(HELLO, format="dsl", name="hello")
+    return parse_script(HELLO, format="json", name="hello")
 
 
 def test_interrupted_tasks_close_their_jobs(connection: fakeredis.FakeRedis) -> None:
@@ -271,19 +288,26 @@ def test_scripts_are_listed_without_internal_ones(client: FlaskClient) -> None:
 
 
 def test_validate_reports_locations(client: FlaskClient) -> None:
-    ok = send(client, "POST", "/api/scripts/validate", {"source": HELLO, "name": "hello"})
+    ok = send(
+        client,
+        "POST",
+        "/api/scripts/validate",
+        {"format": "json", "source": HELLO, "name": "hello"},
+    )
     assert ok.status_code == 200
     (workflow,) = ok.get_json()["data"]["workflows"]
     assert workflow == {"env": "CUSTOM", "name": "hello", "description": "Say hello.", "steps": 2}
-    bad = send(client, "POST", "/api/scripts/validate", {"source": "reload()\nclik('#a')"})
+    clik = doc(RELOAD, {"action": "clik", "selector": "#a"})
+    bad = send(client, "POST", "/api/scripts/validate", {"format": "json", "source": clik})
     assert bad.status_code == 400
     body = bad.get_json()
-    assert (body["line"], "did you mean 'click'" in body["message"]) == (2, True)
+    assert "did you mean 'click'" in body["message"]
+    assert body["location"] == "steps.1"
     reserved = send(
         client,
         "POST",
         "/api/scripts/validate",
-        {"source": 'workflow("x", env="DELTA")\nreload()'},
+        {"format": "json", "source": doc(RELOAD, name="x", env="DELTA")},
     )
     assert "reserved" in reserved.get_json()["message"]
     xml = send(
@@ -301,24 +325,21 @@ def test_create_update_run_and_delete_a_script(
     scripts: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    created = send(client, "PUT", "/api/scripts/hello", {"format": "dsl", "source": HELLO})
+    created = send(client, "PUT", "/api/scripts/hello", {"format": "json", "source": HELLO})
     assert created.status_code == 201, created.get_json()
-    assert (scripts / "hello.nauto").read_text(encoding="utf-8") == HELLO
+    assert (scripts / "hello.json").read_text(encoding="utf-8") == HELLO
     assert {"env": "CUSTOM", "name": "hello"} in client.get("/api/keys").get_json()
     updated = send(
         client,
         "PUT",
         "/api/scripts/hello",
-        {
-            "format": "json",
-            "source": json.dumps({"name": "hello", "steps": [{"action": "reload"}]}),
-        },
+        {"format": "xml", "source": '<workflow name="hello"><reload/></workflow>'},
     )
     assert updated.status_code == 200
-    assert sorted(path.name for path in scripts.iterdir()) == ["hello.json"], "format replaced"
+    assert sorted(path.name for path in scripts.iterdir()) == ["hello.xml"], "format replaced"
     listed = {s["id"]: s for s in client.get("/api/scripts").get_json()["data"]}
     assert listed["hello"]["editable"] is True
-    assert listed["hello"]["format"] == "json"
+    assert listed["hello"]["format"] == "xml"
 
     run = send(
         client,
@@ -340,16 +361,32 @@ def test_create_update_run_and_delete_a_script(
 @pytest.mark.parametrize(
     ("script_id", "body", "status", "message"),
     [
-        ("Bad Name", {"source": HELLO}, 400, "lowercase"),
-        ("x", {"source": "clik()"}, 400, "did you mean"),
-        ("x", {"source": 'workflow("TEST PRINTF", env="TEST")\nreload()'}, 409, "catalog/TEST"),
+        ("Bad Name", {"format": "json", "source": HELLO}, 400, "lowercase"),
+        ("x", {"format": "json", "source": doc({"action": "clik"})}, 400, "did you mean"),
         (
             "x",
-            {"source": 'with workflow("a"):\n    reload()\nwith workflow("b"):\n    reload()'},
+            {"format": "json", "source": doc(RELOAD, name="TEST PRINTF", env="TEST")},
+            409,
+            "catalog/TEST",
+        ),
+        (
+            "x",
+            {
+                "format": "json",
+                "source": json.dumps(
+                    {
+                        "workflows": [
+                            {"name": "a", "steps": [RELOAD]},
+                            {"name": "b", "steps": [RELOAD]},
+                        ]
+                    }
+                ),
+            },
             201,
             "",
         ),
         ("x", {"source": HELLO, "format": "yaml"}, 400, "format"),
+        ("x", {"source": "def task(:\n"}, 400, "invalid syntax"),
     ],
 )
 def test_script_save_rules(
@@ -361,9 +398,10 @@ def test_script_save_rules(
 
 
 def test_library_conflicts_between_scripts(client: FlaskClient) -> None:
-    assert send(client, "PUT", "/api/scripts/one", {"source": HELLO}).status_code == 201
-    clash = 'workflow("one", env="CUSTOM")\nreload()'
-    response = send(client, "PUT", "/api/scripts/two", {"source": clash})
+    body = {"format": "json", "source": HELLO}
+    assert send(client, "PUT", "/api/scripts/one", body).status_code == 201
+    clash = doc(RELOAD, name="one", env="CUSTOM")
+    response = send(client, "PUT", "/api/scripts/two", {"format": "json", "source": clash})
     assert response.status_code == 409
     assert "already defined by one" in response.get_json()["message"]
 
@@ -372,9 +410,10 @@ def test_broken_library_files_are_reported_not_fatal(
     connection: fakeredis.FakeRedis, scripts: Path
 ) -> None:
     scripts.mkdir()
-    (scripts / "broken.nauto").write_text("clik()", encoding="utf-8")
-    (scripts / "good.nauto").write_text(HELLO, encoding="utf-8")
-    (scripts / "IGNORED NAME.nauto").write_text(HELLO, encoding="utf-8")
+    (scripts / "broken.json").write_text(doc({"action": "clik"}), encoding="utf-8")
+    (scripts / "good.json").write_text(HELLO, encoding="utf-8")
+    (scripts / "IGNORED NAME.json").write_text(HELLO, encoding="utf-8")
+    (scripts / "bad-python.py").write_text("@nauto.task\ndef t(:\n", encoding="utf-8")
     catalog = Catalog.load(internal_envs=("DELTA",), scripts_dir=scripts)
     assert catalog.get("CUSTOM", "good") is not None
     broken = catalog.script("broken")
@@ -382,13 +421,17 @@ def test_broken_library_files_are_reported_not_fatal(
     assert broken.error is not None
     assert "did you mean" in broken.error
     assert catalog.script("IGNORED NAME") is None
+    python = catalog.script("bad-python")
+    assert python is not None
+    assert python.error is not None
+    assert "bad-python.py:2" in python.error
 
 
 def test_workers_refuse_unsaved_scripts_when_read_only(
     client: FlaskClient, connection: fakeredis.FakeRedis, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Defence in depth: the worker re-checks what the API allowed."""
-    task_id = send(client, "POST", "/api/run", {"script": {"source": HELLO}})
+    task_id = send(client, "POST", "/api/run", {"script": {"format": "json", "source": HELLO}})
     task_id = task_id.get_json()["data"]["task_id"]
     monkeypatch.delenv("NAUTO_SCRIPTS_DIR", raising=False)
     work(connection, monkeypatch, None)
@@ -400,11 +443,14 @@ def test_workers_refuse_unsaved_scripts_when_read_only(
 def test_read_only_service(connection: fakeredis.FakeRedis) -> None:
     client = make_client(connection, None)
     assert client.get("/api/config").get_json()["data"]["editable"] is False
-    assert send(client, "PUT", "/api/scripts/x", {"source": HELLO}).status_code == 403
+    body = {"format": "json", "source": HELLO}
+    assert send(client, "PUT", "/api/scripts/x", body).status_code == 403
     assert client.delete("/api/scripts/x").status_code == 403
-    response = send(client, "POST", "/api/run", {"script": {"source": HELLO}})
+    response = send(client, "POST", "/api/run", {"script": body})
     assert response.status_code == 403
-    validate = send(client, "POST", "/api/scripts/validate", {"source": HELLO})
+    python = {"script": {"source": "import nauto\n@nauto.task\ndef t(page): ...\n"}}
+    assert send(client, "POST", "/api/run", python).status_code == 403
+    validate = send(client, "POST", "/api/scripts/validate", body)
     assert validate.status_code == 200, "validation is always allowed"
 
 
@@ -416,7 +462,7 @@ def test_unsaved_scripts_run_per_row(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     body = {
-        "script": {"source": HELLO, "name": "draft"},
+        "script": {"format": "json", "source": HELLO, "name": "draft"},
         "rows": [{"who": "ann"}, {"who": "bob"}, {"who": "cy"}],
     }
     response = send(client, "POST", "/api/run", body)
@@ -434,15 +480,19 @@ def test_unsaved_scripts_run_per_row(
 @pytest.mark.parametrize(
     ("body", "status", "message"),
     [
-        ({}, 400, "either a workflow or a script"),
+        ({}, 400, "give one of"),
         (
             {"workflow": {"env": "TEST", "name": "TEST LUT"}, "script": {"source": HELLO}},
             400,
-            "either",
+            "give one of",
         ),
         ({"workflow": {"env": "DELTA", "name": "SWAP USER"}}, 400, "no workflow"),
         ({"workflow": {"env": "TEST", "name": "NOPE"}}, 400, "no workflow"),
-        ({"script": {"source": "reload(\n"}}, 400, "syntax error"),
+        ({"script": {"format": "json", "source": "{"}}, 400, "Expecting property name"),
+        ({"script": {"source": "def task(:\n"}}, 400, "invalid syntax"),
+        ({"script": {"source": "x = 1\n"}}, 400, "defines no task"),
+        ({"workflow": {"env": "TEST", "name": "TEST LUT"}, "task": "x"}, 400, "Python scripts"),
+        ({"script_id": "nope"}, 400, "no Python script"),
         ({"workflow": {"env": "TEST", "name": "TEST LUT"}, "receipt": "bad"}, 400, "receipt"),
         ({"workflow": {"env": "TEST", "name": "TEST LUT"}, "rows": [{"bad key": "x"}]}, 400, "key"),
     ],
@@ -459,7 +509,11 @@ def test_failed_runs_are_reported(
     scripts: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    body = {"script": {"source": "goto('https://example.com')\nclick('#missing')"}}
+    steps = doc(
+        {"action": "goto", "url": "https://example.com"},
+        {"action": "click", "selector": "#missing"},
+    )
+    body = {"script": {"format": "json", "source": steps}}
     task_id = send(client, "POST", "/api/run", body).get_json()["data"]["task_id"]
     work(connection, monkeypatch, scripts, lambda: FakeDriver(fail={"click": -1}))
     task = client.get(f"/api/tasks/{task_id}").get_json()["data"]
@@ -470,7 +524,8 @@ def test_failed_runs_are_reported(
 
 
 def test_reference_and_config(client: FlaskClient) -> None:
-    reference = client.get("/api/actions").get_json()["data"]
+    reference = client.get("/api/reference").get_json()["data"]["workflows"]
+    assert client.get("/api/actions").get_json()["data"] == reference
     actions = {action["name"]: action for action in reference["actions"]}
     assert actions["click"]["positional"] == ["selector"]
     fill = {field["name"]: field for field in actions["fill"]["fields"]}
@@ -479,15 +534,14 @@ def test_reference_and_config(client: FlaskClient) -> None:
     click = {field["name"]: field for field in actions["click"]["fields"]}
     assert (click["selector"]["required"], click["button"]["default"]) == (False, "left")
     assert {"name": "warn", "target": "log", "preset": {"level": "warning"}} in reference["aliases"]
-    assert "len" in reference["builtins"]
-    assert "upper" in reference["methods"]["str"]
     config = client.get("/api/config").get_json()["data"]
     assert config == {
         "editable": True,
         "email": False,
-        "formats": ["dsl", "json", "xml", "csv", "tsv"],
+        "formats": ["python", "json", "xml", "csv", "tsv"],
         "custom_env": "CUSTOM",
         "max_rows": 500,
+        "auth": False,
     }
 
 

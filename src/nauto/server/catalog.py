@@ -1,13 +1,19 @@
-"""The workflow catalog: named workflows offered by the service, keyed by (env, name).
+"""The catalog: the scripts and workflows offered by the service.
 
-Workflows come from two places:
+Scripts come from two places:
 
 * the **operator catalog** (``NAUTO_CATALOG_DIR``, default: the bundled catalog). It is
   read-only and loaded strictly: a broken file is an error.
 * the **script library** (``NAUTO_SCRIPTS_DIR``, optional): scripts created and edited in
-  the web UI, one file per script. A broken or conflicting script is reported and skipped,
-  never fatal. Workflows without an env get :data:`CUSTOM_ENV`; internal envs are
-  reserved for the operator catalog.
+  the web UI or submitted with ``nauto submit``, one file per script. A broken or
+  conflicting script is reported and skipped, never fatal.
+
+**Python scripts** (``.py``) offer tasks. The service never runs a script to learn
+about it: their tasks and inputs come from static analysis
+(:mod:`nauto.scripting.analyze`), and only workers execute them, in a separate process.
+
+**JSON, XML and CSV** documents offer workflows, keyed by (env, name). Library workflows
+without an env get :data:`CUSTOM_ENV`; internal envs are reserved for the operator catalog.
 """
 
 from __future__ import annotations
@@ -27,7 +33,9 @@ import nauto
 from nauto.errors import ConfigError, NautoError, ParseError
 from nauto.ir import Workflow
 from nauto.parsers import DEFAULT_LIMITS, EXTENSIONS, Format, detect_format
-from nauto.parsers.common import read_bytes
+from nauto.parsers.common import decode_text, read_bytes
+from nauto.scripting.analyze import ScriptInfo, analyze
+from nauto.server.requests import ScriptFormat
 
 __all__ = [
     "BUNDLED_CATALOG",
@@ -40,6 +48,7 @@ __all__ = [
     "is_script_id",
     "parse_script",
     "save_script",
+    "script_format",
 ]
 
 logger = logging.getLogger("nauto.server.catalog")
@@ -48,8 +57,8 @@ BUNDLED_CATALOG: Final = Path(__file__).resolve().parent / "catalog"
 CUSTOM_ENV: Final = "CUSTOM"
 """Env given to library workflows that do not name one."""
 
-SCRIPT_EXTENSIONS: Final[Mapping[Format, str]] = {
-    "dsl": ".nauto",
+SCRIPT_EXTENSIONS: Final[Mapping[ScriptFormat, str]] = {
+    "python": ".py",
     "json": ".json",
     "xml": ".xml",
     "csv": ".csv",
@@ -62,6 +71,15 @@ FIND_ORDER: Final = ("DELTA", "FIND ORDER")
 GET_ORDER_BY_ID: Final = ("DELTA", "GET ORDER BY ID")
 
 _SCRIPT_ID: Final = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}")
+_SUFFIXES: Final = frozenset({*EXTENSIONS, ".py"})
+
+
+def script_format(path: Path) -> ScriptFormat:
+    """``python`` for ``.py`` files, else the workflow format of the extension."""
+    if path.suffix.lower() == ".py":
+        return "python"
+    workflow_format: Format = detect_format(path)
+    return workflow_format
 
 
 def is_script_id(value: str) -> bool:
@@ -74,13 +92,15 @@ class Script:
     """A workflow file: from the operator catalog (read-only) or the script library."""
 
     id: str
-    format: Format
+    format: ScriptFormat
     path: Path
     editable: bool
     workflows: tuple[Workflow, ...] = ()
     error: str | None = None
     """Why a library script is not in the catalog (parse error or conflict)."""
     modified: float = 0.0
+    info: ScriptInfo | None = None
+    """The tasks of a Python script (from static analysis)."""
 
     def read(self) -> str:
         return self.path.read_bytes().decode("utf-8", errors="replace")
@@ -110,20 +130,29 @@ def parse_script(
     return workflows
 
 
+def analyze_file(path: Path, source: str) -> ScriptInfo:
+    """Static analysis of a Python script file (raises ParseError)."""
+    return analyze(decode_text(read_bytes(path, DEFAULT_LIMITS), source), filename=source)
+
+
 def _scan_catalog(root: Path) -> list[Script]:
     if not root.is_dir():
         raise ConfigError(f"catalog directory not found: {root}")
-    return [
-        Script(
-            id="catalog/" + path.relative_to(root).as_posix(),
-            format=detect_format(path),
-            path=path,
-            editable=False,
-            workflows=tuple(nauto.load(path)),
-            modified=path.stat().st_mtime,
-        )
-        for path in sorted(p for p in root.rglob("*") if p.suffix.lower() in EXTENSIONS)
-    ]
+    scripts = []
+    for path in sorted(p for p in root.rglob("*") if p.suffix.lower() in _SUFFIXES):
+        script_id = "catalog/" + path.relative_to(root).as_posix()
+        kind = script_format(path)
+        if kind == "python":
+            info = analyze_file(path, script_id)
+            scripts.append(
+                Script(script_id, kind, path, False, (), None, path.stat().st_mtime, info)
+            )
+        else:
+            workflows = tuple(nauto.load(path))
+            scripts.append(
+                Script(script_id, kind, path, False, workflows, None, path.stat().st_mtime)
+            )
+    return scripts
 
 
 def _library_files(directory: Path) -> list[Path]:
@@ -132,7 +161,7 @@ def _library_files(directory: Path) -> list[Path]:
     files = sorted(
         path
         for path in directory.iterdir()
-        if path.suffix.lower() in EXTENSIONS and is_script_id(path.stem) and path.is_file()
+        if path.suffix.lower() in _SUFFIXES and is_script_id(path.stem) and path.is_file()
     )
     return files[:MAX_SCRIPTS]
 
@@ -144,8 +173,25 @@ def _scan_library(
     scripts: list[Script] = []
     seen: set[str] = set()
     for path in _library_files(directory):
-        script_id, format = path.stem, detect_format(path)
+        script_id, format = path.stem, script_format(path)
         modified = path.stat().st_mtime
+        if format == "python":
+            if script_id in seen:
+                error = f"another file is already named '{script_id}'"
+                scripts.append(
+                    Script(script_id, format, path, True, error=error, modified=modified)
+                )
+                continue
+            seen.add(script_id)
+            try:
+                info = analyze_file(path, path.name)
+            except (NautoError, OSError) as exc:
+                scripts.append(
+                    Script(script_id, format, path, True, error=str(exc), modified=modified)
+                )
+                continue
+            scripts.append(Script(script_id, format, path, True, modified=modified, info=info))
+            continue
         try:
             if script_id in seen:
                 raise ConfigError(f"another file is already named '{script_id}'")
@@ -241,11 +287,14 @@ class Catalog:
         return next((script for script in self.scripts if script.id == script_id), None)
 
     def visible_scripts(self) -> list[Script]:
-        """Scripts shown to users: library scripts and catalog files with public workflows."""
+        """Scripts shown to users: library scripts, catalog Python scripts and catalog
+        files with public workflows."""
         return [
             script
             for script in self.scripts
-            if script.editable or any(self.is_public(wf) for wf in script.workflows)
+            if script.editable
+            or script.format == "python"
+            or any(self.is_public(wf) for wf in script.workflows)
         ]
 
     def public_keys(self) -> list[dict[str, str]]:
@@ -261,7 +310,7 @@ class Catalog:
 
 
 # ---------------------------------------------------------------- library writes
-def save_script(directory: Path, script_id: str, format: Format, text: str) -> Path:
+def save_script(directory: Path, script_id: str, format: ScriptFormat, text: str) -> Path:
     """Atomically write a library script, replacing any version in another format."""
     if not is_script_id(script_id):
         raise ConfigError(f"invalid script id {script_id!r}")
@@ -301,7 +350,7 @@ def _signature(*roots: Path | None) -> tuple[tuple[str, int, int], ...]:
         if root is None or not root.is_dir():
             continue
         for path in sorted(root.rglob("*")):
-            if path.suffix.lower() in EXTENSIONS:
+            if path.suffix.lower() in _SUFFIXES:
                 stat = path.stat()
                 entries.append((str(path), stat.st_size, stat.st_mtime_ns))
     return tuple(entries)

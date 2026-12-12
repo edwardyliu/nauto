@@ -3,24 +3,42 @@
 v1 ran every row of a request sequentially in one shared browser, so one user's session
 leaked into the next. v2 gives every user their own isolated job (a ``SWAP USER`` login
 followed by that user's workflows, in one browser context) and runs users in parallel.
-Direct runs (``POST /api/run``) get one isolated job per data row.
+Direct runs (``POST /api/run``) get one isolated job per data row: workflow jobs run in
+the worker; Python task runs (:class:`PythonPlan`) run in a separate script host process.
 """
 
 from __future__ import annotations
 
+import json
+import uuid
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 from itertools import groupby
-from typing import Final
+from typing import Any, Final
 
 from nauto.errors import ConfigError
 from nauto.ir import Workflow
 from nauto.jobs import Job, WorkflowRun
 from nauto.results import JobResult, RunReport, Status
+from nauto.scripting.analyze import ScriptInfo, TaskInfo, analyze
 from nauto.server.catalog import FIND_ORDER, GET_ORDER_BY_ID, SWAP_USER, Catalog, parse_script
 from nauto.server.requests import Row, RunRequest, TaskRequest
+from nauto.server.store import JobInfo
 
-__all__ = ["Plan", "ReportLine", "plan_direct", "plan_jobs", "plan_scan", "resolve_run"]
+__all__ = [
+    "Plan",
+    "PythonJob",
+    "PythonPlan",
+    "PythonScript",
+    "ReportLine",
+    "plan_direct",
+    "plan_jobs",
+    "plan_python",
+    "plan_scan",
+    "resolve_python",
+    "resolve_run",
+    "summarise_python",
+]
 
 _TITLE_LENGTH: Final = 120
 
@@ -64,8 +82,8 @@ class Plan:
         index = len(self.jobs)
         self.jobs.append(job)
         for position, run in enumerate(job.runs):
-            env = run.workflow.env or ""
-            self.traced.append(_Traced(index, position, user, env, run.workflow.name))
+            env = run.workflow.env or "" if isinstance(run, WorkflowRun) else ""
+            self.traced.append(_Traced(index, position, user, env, run.name))
 
     def add(self, runs: list[WorkflowRun], traced_from: int, user: str, name: str) -> None:
         index = len(self.jobs)
@@ -181,9 +199,9 @@ def resolve_run(
         if workflow is None or not catalog.is_public(workflow):
             raise ConfigError(f"the catalog has no workflow {key.env!r}/{key.name!r}")
         return [workflow]
-    if request.script is None:  # pragma: no cover - guaranteed by RunRequest
-        raise ConfigError("nothing to run")
     script = request.script
+    if script is None or script.format == "python":  # pragma: no cover - callers check
+        raise ConfigError("not a workflow run")
     return parse_script(
         script.source,
         format=script.format,
@@ -203,3 +221,122 @@ def plan_direct(workflows: Sequence[Workflow], request: RunRequest) -> Plan:
     names = _title(f"{wf.env}/{wf.name}" if wf.env else wf.name for wf in workflows)
     plan.title = names + (f" ({len(request.rows)} rows)" if len(request.rows) > 1 else "")
     return plan
+
+
+# ---------------------------------------------------------------- Python tasks
+_MAX_VALUE: Final = 256 * 1024
+"""Largest JSON form of one run's return value kept in a task's result."""
+
+
+@dataclass(frozen=True)
+class PythonScript:
+    """The Python script a request runs: its text, file name and tasks."""
+
+    source: str
+    filename: str
+    label: str
+    """How the script is named in task titles (its id)."""
+    info: ScriptInfo
+    stored: str | None = None
+    """The catalog or library id, for a saved script."""
+
+
+@dataclass(frozen=True)
+class PythonJob:
+    id: str
+    name: str
+    inputs: dict[str, str]
+
+
+@dataclass
+class PythonPlan:
+    """One script host run: a task and one job per data row."""
+
+    script: PythonScript
+    task: TaskInfo
+    jobs: list[PythonJob]
+    title: str
+
+    def infos(self) -> list[JobInfo]:
+        return [JobInfo(job.id, job.name, (self.task.name,), None) for job in self.jobs]
+
+    def report(self, report: RunReport) -> list[ReportLine]:
+        """One report line per job, for emails (the value goes in the memo column)."""
+        lines = []
+        for job in report.jobs:
+            error = ""
+            if job.status is not Status.PASSED:
+                step = next((w.failed_step for w in job.workflows if w.failed_step), None)
+                error = job.error or (
+                    f"{step.action} {step.label or ''}: {step.error}" if step else ""
+                )
+            memo = "" if job.value is None else json.dumps(job.value, ensure_ascii=False)[:500]
+            lines.append(
+                ReportLine(job.name, "", self.task.name, job.status.value, "", memo, error)
+            )
+        return lines
+
+
+def resolve_python(request: RunRequest, catalog: Catalog) -> PythonScript:
+    """The Python script of a request, analysed (never run). Raises ConfigError or
+    ParseError."""
+    if request.script is not None:
+        name = request.script.name
+        source = request.script.source
+        info = analyze(source, filename=f"{name}.py")
+        return PythonScript(source, f"{name}.py", name, info)
+    script_id = request.script_id or ""
+    script = next((s for s in catalog.visible_scripts() if s.id == script_id), None)
+    if script is None or script.format != "python":
+        raise ConfigError(f"there is no Python script {script_id!r}")
+    if script.error is not None:
+        raise ConfigError(f"{script_id} cannot run: {script.error}")
+    source = script.read()
+    info = analyze(source, filename=script.path.name)  # the file may have changed since
+    label = script_id.removeprefix("catalog/").removesuffix(".py")
+    return PythonScript(source, script.path.name, label, info, stored=script_id)
+
+
+def plan_python(script: PythonScript, request: RunRequest) -> PythonPlan:
+    """Choose the task and check every row's inputs against its parameters. Raises
+    :class:`~nauto.errors.ScriptError`."""
+    task = script.info.task(request.task, source=script.label)
+    rows = request.rows or [{}]
+    task.check_inputs(set(request.variables), [set(row) for row in request.rows] or None)
+    numbered = len(rows) > 1
+    jobs = [
+        PythonJob(
+            uuid.uuid4().hex,
+            f"{task.name}[{number}]" if numbered else task.name,
+            {**request.variables, **row},
+        )
+        for number, row in enumerate(rows, start=1)
+    ]
+    title = _title([script.label, task.name], prefix="")
+    if numbered:
+        title += f" ({len(rows)} rows)"
+    return PythonPlan(script, task, jobs, title)
+
+
+def summarise_python(plan: PythonPlan, report: RunReport) -> list[dict[str, Any]]:
+    """Result rows for the web UI: one per job, with the task's return value."""
+    rows = []
+    for line, job in zip(plan.report(report), report.jobs, strict=True):
+        value: Any = job.value
+        if value is not None:
+            text = json.dumps(value, ensure_ascii=False)
+            if len(text) > _MAX_VALUE:
+                value = {"truncated": True, "size": len(text), "preview": text[:2_000]}
+        rows.append(
+            {
+                "usrId": line.user,
+                "env": "",
+                "name": line.name,
+                "status": line.status,
+                "orderId": "",
+                "memos": "",
+                "error": line.error,
+                "value": value,
+            }
+        )
+    return rows

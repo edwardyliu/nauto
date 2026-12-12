@@ -12,11 +12,11 @@ from nauto.engine.redact import Redactor
 from nauto.jobs import WorkflowRun
 from nauto.results import Status, WorkflowResult
 from tests.support import FakeDriver
+from tests.support import flow as build_flow
 
 
 def workflow(source: str) -> nauto.Workflow:
-    (flow,) = nauto.loads(source, format="dsl", name="wf")
-    return flow
+    return build_flow(source, "wf")
 
 
 async def execute(

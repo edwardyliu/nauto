@@ -15,6 +15,7 @@ from rq.timeouts import TimerDeathPenalty
 
 from nauto import Runner
 from nauto.errors import ConfigError
+from nauto.jobs import Run, WorkflowRun
 from nauto.results import JobResult, RunReport, Status, StepResult, WorkflowResult
 from nauto.server import create_app, tasks
 from nauto.server.catalog import Catalog, CatalogCache
@@ -24,6 +25,12 @@ from nauto.server.requests import TaskRequest
 from nauto.server.settings import ServerSettings, runner_config
 from nauto.server.store import task_store
 from tests.support import FakeBackend, FakeDriver
+
+
+def workflow_run(run: Run) -> WorkflowRun:
+    assert isinstance(run, WorkflowRun)
+    return run
+
 
 CATALOG = Catalog.load(internal_envs=("DELTA",))
 
@@ -58,8 +65,8 @@ def test_plan_jobs_gives_each_user_an_isolated_session() -> None:
     )
     assert [job.label for job in plan.jobs] == ["user ann", "user bob"]
     ann = plan.jobs[0]
-    assert [run.workflow.name for run in ann.runs] == ["SWAP USER", "TEST MOUSE", "TEST LUT"]
-    assert ann.runs[1].variables == {"k": "v", "usrId": "ann"}
+    assert [run.name for run in ann.runs] == ["SWAP USER", "TEST MOUSE", "TEST LUT"]
+    assert workflow_run(ann.runs[1]).variables == {"k": "v", "usrId": "ann"}
     assert [(t.user, t.name) for t in plan.traced] == [
         ("ann", "TEST MOUSE"),
         ("ann", "TEST LUT"),
@@ -78,8 +85,8 @@ def test_plan_scan() -> None:
         CATALOG,
     )
     assert [job.label for job in plan.jobs] == ["order o-1", "user ann"]
-    assert plan.jobs[0].runs[0].variables == {"usrId": "N/A", "orderId": "o-1"}
-    assert [run.workflow.name for run in plan.jobs[1].runs] == [
+    assert workflow_run(plan.jobs[0].runs[0]).variables == {"usrId": "N/A", "orderId": "o-1"}
+    assert [run.name for run in plan.jobs[1].runs] == [
         "SWAP USER",
         "FIND ORDER",
         "FIND ORDER",

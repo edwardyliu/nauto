@@ -11,9 +11,9 @@ from __future__ import annotations
 import asyncio
 import re
 from pathlib import Path
-from typing import Final, Literal
+from typing import Final
 
-from nauto.results import Artifact
+from nauto.results import Artifact, ArtifactKind
 
 __all__ = ["ArtifactStore", "safe_name"]
 
@@ -33,17 +33,26 @@ class ArtifactStore:
         self._directory = root / safe_name(job_id, "job") if root is not None else None
         self._count = 0
 
+    @property
+    def directory(self) -> Path | None:
+        """Where this job's files go, or ``None`` when artifacts stay in memory."""
+        return self._directory
+
+    def reserve(self, name: str, kind: ArtifactKind, extension: str) -> str:
+        """Allocate the next safe file name (for files written by the browser itself)."""
+        self._count += 1
+        return f"{self._count:03d}-{safe_name(name, kind)}.{extension}"
+
     async def save(
         self,
         *,
         name: str,
-        kind: Literal["snapshot", "screenshot"],
+        kind: ArtifactKind,
         data: bytes,
         media_type: str,
         extension: str,
     ) -> Artifact:
-        self._count += 1
-        filename = f"{self._count:03d}-{safe_name(name, kind)}.{extension}"
+        filename = self.reserve(name, kind, extension)
         if self._directory is None:
             return Artifact(
                 name=filename, kind=kind, media_type=media_type, size=len(data), data=data

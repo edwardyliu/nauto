@@ -2,24 +2,58 @@
 
 from __future__ import annotations
 
+import argparse
+import ast
 import re
 from pathlib import Path
 
 import pytest
 
 import nauto
+from nauto.automation import _generate, sync
+from nauto.cli import _parser
 from nauto.config import NetworkPolicy, RunnerConfig
-from nauto.errors import ParseError
 from nauto.ir import ACTIONS, ALIASES
-from nauto.parsers import Limits
-from nauto.parsers.dsl import BUILTIN_NAMES, METHOD_NAMES
 from nauto.server.settings import ServerSettings, SmtpSettings
 
 ROOT = Path(__file__).resolve().parents[2]
 README = (ROOT / "README.md").read_text(encoding="utf-8")
+SCRIPTING = (ROOT / "docs" / "SCRIPTING.md").read_text(encoding="utf-8")
 EXAMPLE = re.compile(r"<!-- example: (?P<path>[^ ]+) -->\n```[a-z]*\n(?P<body>.*?)```", re.S)
+PYTHON_BLOCK = re.compile(r"```python\n(?P<body>.*?)```", re.S)
+BLOCKS = [
+    pytest.param(match["body"], id=f"{name}-{number}")
+    for name, text in (("readme", README), ("guide", SCRIPTING))
+    for number, match in enumerate(PYTHON_BLOCK.finditer(text), start=1)
+]
+# Names the examples use for objects of each class.
+OWNERS: dict[str, type] = {
+    "page": sync.Page,
+    "help_page": sync.Page,
+    "other": sync.Page,
+    "browser": sync.Browser,
+    "card": sync.Element,
+    "first": sync.Element,
+    "checkout": sync.Frame,
+}
+ATTRIBUTE = re.compile(rf"\b({'|'.join(OWNERS)})\.([a-z_]+)")
+FOREIGN_FLAGS = frozenset(
+    {
+        "--add-host",
+        "--all-extras",
+        "--build",
+        "--directory",
+        "--dns",
+        "--init",
+        "--rm",
+        "--scale",
+        "--shm-size",
+        "--with-deps",
+    }
+)
 
 
+# ---------------------------------------------------------------- README
 def test_embedded_examples_match_the_files() -> None:
     blocks = list(EXAMPLE.finditer(README))
     assert len(blocks) >= 5
@@ -51,55 +85,65 @@ def test_every_setting_is_documented() -> None:
         assert f"NAUTO_SMTP_{name.upper()}" in README, name
 
 
+# ---------------------------------------------------------------- examples in both documents
+def test_there_are_examples() -> None:
+    assert len(BLOCKS) >= 20
+
+
+@pytest.mark.parametrize("body", BLOCKS)
+def test_python_examples_parse(body: str) -> None:
+    ast.parse(body)
+
+
+@pytest.mark.parametrize("body", BLOCKS)
+def test_examples_only_use_api_that_exists(body: str) -> None:
+    for owner, member in ATTRIBUTE.findall(body):
+        assert hasattr(OWNERS[owner], member), f"{owner}.{member} does not exist"
+    for member in re.findall(r"\bnauto\.(\w+)", body):
+        assert hasattr(nauto, member), f"nauto.{member} does not exist"
+
+
 # ---------------------------------------------------------------- docs/SCRIPTING.md
-SCRIPTING = (ROOT / "docs" / "SCRIPTING.md").read_text(encoding="utf-8")
-GUIDE_BLOCK = re.compile(
-    r"(?:<!-- (?P<marker>error|fragment)(?:: (?P<message>[^>]*?))? -->\n)?"
-    r"```python\n(?P<body>.*?)```",
-    re.S,
-)
-GUIDE_BLOCKS = [
-    pytest.param(match["marker"], match["message"], match["body"], id=f"block{number}")
-    for number, match in enumerate(GUIDE_BLOCK.finditer(SCRIPTING), start=1)
-]
+@pytest.mark.parametrize(("async_name", "sync_name"), list(_generate.CLASSES.items()))
+def test_the_guide_documents_every_method(async_name: str, sync_name: str) -> None:
+    from nauto.automation import aio
+
+    names = [name for name, _ in _generate._members(getattr(aio, async_name))]
+    if sync_name == "Page":
+        names.append("wait_until")
+    missing = [name for name in names if f"`{name}`" not in SCRIPTING]
+    assert not missing, f"{sync_name} methods missing from the guide's reference: {missing}"
 
 
-def test_the_guide_has_examples() -> None:
-    assert len(GUIDE_BLOCKS) >= 15
+def test_the_guide_lists_the_nauto_functions() -> None:
+    for name in ("task", "log", "secret", "each", "run", "main", "browser", "async_browser"):
+        assert f"`nauto.{name}" in SCRIPTING, name
 
 
-@pytest.mark.parametrize(("marker", "message", "body"), GUIDE_BLOCKS)
-def test_guide_examples_compile(marker: str | None, message: str | None, body: str) -> None:
-    if marker == "fragment":
-        return
-    if marker == "error":
-        with pytest.raises(ParseError, match=re.escape(message or "")):
-            nauto.loads(body, format="dsl", source="guide")
-    else:
-        assert nauto.loads(body, format="dsl", source="guide")
+def test_documented_command_line_options_exist() -> None:
+    known: set[str] = set()
+    parsers = [_parser()]
+    while parsers:
+        parser = parsers.pop()
+        for action in parser._actions:
+            known.update(action.option_strings)
+            if isinstance(action, argparse._SubParsersAction):
+                parsers.extend(action.choices.values())
+    for text in (README, SCRIPTING):
+        for flag in set(re.findall(r"(?<![\w-])--[a-z][a-z-]*[a-z]", text)):
+            assert flag in known or flag in FOREIGN_FLAGS, f"{flag} is not a nauto option"
 
 
-def test_guide_lists_every_action_alias_builtin_and_method() -> None:
-    for action in ACTIONS:
-        assert f"`{action}(" in SCRIPTING, action
-    for alias in ALIASES:
-        assert f"`{alias}`" in SCRIPTING, alias
-    for builtin in BUILTIN_NAMES:
-        assert f"`{builtin}(" in SCRIPTING, builtin
-    for kind, methods in METHOD_NAMES.items():
-        row = next(line for line in SCRIPTING.splitlines() if line.startswith(f"| `{kind}` |"))
-        assert set(methods) <= set(row.replace("`", " ").split()), kind
+def test_the_conversion_table_matches_the_code() -> None:
+    @nauto.task
+    def typed(page: object, flag: bool, count: int, tags: list[str], when: str | None) -> None:
+        return None
 
-
-def test_guide_limits_match_the_defaults() -> None:
-    limits = Limits()
-    for value in (
-        limits.max_steps,
-        limits.max_workflows,
-        limits.max_loop_iterations,
-        limits.max_operations,
-        limits.max_string_length,
-    ):
-        assert f"{value:,}" in SCRIPTING, value
-    assert f"| Function call depth | {limits.max_call_depth} |" in SCRIPTING
-    assert f"| Script size | {limits.max_bytes // (1024 * 1024)} MiB |" in SCRIPTING
+    assert typed.bind({"flag": "on", "count": "42", "tags": "a, b", "when": "null"}) == {
+        "flag": True,
+        "count": 42,
+        "tags": ["a", "b"],
+        "when": None,
+    }
+    for word in ("`true`/`false`", "`yes`/`no`", "`on`/`off`", "`1`/`0`"):
+        assert word in SCRIPTING

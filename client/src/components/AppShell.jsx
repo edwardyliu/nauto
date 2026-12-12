@@ -4,6 +4,7 @@ import DarkModeOutlined from '@mui/icons-material/DarkModeOutlined'
 import FormatListBulletedRounded from '@mui/icons-material/FormatListBulletedRounded'
 import LightModeOutlined from '@mui/icons-material/LightModeOutlined'
 import MenuRounded from '@mui/icons-material/MenuRounded'
+import LogoutRounded from '@mui/icons-material/LogoutRounded'
 import NotificationsActiveRounded from '@mui/icons-material/NotificationsActiveRounded'
 import NotificationsOffOutlined from '@mui/icons-material/NotificationsOffOutlined'
 import PlayCircleOutlineRounded from '@mui/icons-material/PlayCircleOutlineRounded'
@@ -119,7 +120,7 @@ function ModeSwitch() {
   )
 }
 
-function Sidebar({ tab, onNavigate, activeCount, workers, desktop, onToggleDesktop }) {
+function Sidebar({ tab, onNavigate, activeCount, workers, desktop, onToggleDesktop, onSignOut }) {
   return (
     <Box sx={{ display: 'flex', flexDirection: 'column', height: '100%', p: 2, gap: 2 }}>
       <Box sx={{ px: 0.5, py: 0.5 }}>
@@ -176,15 +177,24 @@ function Sidebar({ tab, onNavigate, activeCount, workers, desktop, onToggleDeskt
       <WorkersSummary workers={workers} />
       <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
         <ModeSwitch />
-        <Tooltip title={desktop ? 'Desktop notifications on' : 'Notify me on my desktop when tasks finish'}>
-          <IconButton aria-label="desktop notifications" onClick={onToggleDesktop} size="small">
-            {desktop ? (
-              <NotificationsActiveRounded fontSize="small" color="primary" />
-            ) : (
-              <NotificationsOffOutlined fontSize="small" />
-            )}
-          </IconButton>
-        </Tooltip>
+        <Box sx={{ display: 'flex', gap: 0.5 }}>
+          <Tooltip title={desktop ? 'Desktop notifications on' : 'Notify me on my desktop when tasks finish'}>
+            <IconButton aria-label="desktop notifications" onClick={onToggleDesktop} size="small">
+              {desktop ? (
+                <NotificationsActiveRounded fontSize="small" color="primary" />
+              ) : (
+                <NotificationsOffOutlined fontSize="small" />
+              )}
+            </IconButton>
+          </Tooltip>
+          {onSignOut && (
+            <Tooltip title="Sign out">
+              <IconButton aria-label="sign out" onClick={onSignOut} size="small">
+                <LogoutRounded fontSize="small" />
+              </IconButton>
+            </Tooltip>
+          )}
+        </Box>
       </Box>
     </Box>
   )

@@ -81,6 +81,19 @@ class ServerSettings(BaseModel):
     """Seconds the latest live-view frame of each job is kept in Redis."""
     smtp: SmtpSettings = Field(default_factory=SmtpSettings)
     """Outgoing mail (``NAUTO_SMTP_*``)."""
+    api_token: SecretStr | None = None
+    """Access token required by the API (``Authorization: Bearer``, or signing in from the
+    web UI). Python scripts are code, so set it whenever anyone but you can reach the
+    service; `nauto serve` refuses to listen beyond loopback without it."""
+    session_ttl: Annotated[int, Field(ge=60, le=31 * 86_400)] = 7 * 86_400
+    """Seconds a web UI sign-in lasts."""
+
+    @field_validator("api_token")
+    @classmethod
+    def _strong_token(cls, value: SecretStr | None) -> SecretStr | None:
+        if value is not None and len(value.get_secret_value()) < 16:
+            raise ValueError("use at least 16 random characters")
+        return value
 
     @field_validator("internal_envs", "trusted_hosts", "allowed_recipient_domains", mode="before")
     @classmethod

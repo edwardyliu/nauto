@@ -9,11 +9,11 @@ import nauto
 from nauto import Job, Runner, RunnerConfig, Status
 from nauto.ir import Step
 from tests.support import FakeBackend, FakeDriver
+from tests.support import flow as build_flow
 
 
 def flow(source: str, name: str = "wf") -> nauto.Workflow:
-    (workflow,) = nauto.loads(source, format="dsl", name=name)
-    return workflow
+    return build_flow(source, name)
 
 
 def config(**overrides: object) -> RunnerConfig:

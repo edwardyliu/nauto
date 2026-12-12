@@ -1,9 +1,10 @@
 """Jobs: the unit of parallel work.
 
-A :class:`Job` runs one or more workflows **sequentially in one isolated browser context**
-(shared cookies, storage and page), so a login workflow can be followed by the
-workflows that need the session. Different jobs never share a context and run in
-parallel up to the runner's concurrency.
+A :class:`Job` runs one or more workflows (and/or Python task runs) **sequentially in one
+isolated browser context** (shared cookies, storage and page), so a login workflow can be
+followed by the workflows that need the session. Different jobs never share a context and
+run in parallel up to the runner's concurrency. A Python task is usually its own job:
+:meth:`Job.of_task` and :meth:`Job.task_matrix` (one job per input row).
 
 Variable precedence, lowest to highest: workflow defaults, job variables (and secrets),
 values set at runtime by earlier workflows of the same job (``extract``/``set``/``log``
@@ -16,11 +17,12 @@ import re
 import uuid
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
-from typing import Final
+from typing import Any, Final
 
 from nauto.ir import Workflow
+from nauto.scripting.task import Task
 
-__all__ = ["Job", "WorkflowRun"]
+__all__ = ["Job", "Run", "TaskRun", "WorkflowRun"]
 
 _NAME: Final = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,63}")
 
@@ -43,18 +45,51 @@ class WorkflowRun:
     def __post_init__(self) -> None:
         _check_variables("variable", self.variables)
 
+    @property
+    def name(self) -> str:
+        return self.workflow.name
+
+    @property
+    def step_count(self) -> int | None:
+        return len(self.workflow.steps)
+
+
+@dataclass(frozen=True, slots=True)
+class TaskRun:
+    """One run of a Python task with its inputs (checked when the job starts)."""
+
+    task: Task[..., Any]
+    inputs: Mapping[str, object] = field(default_factory=dict)
+
+    @property
+    def name(self) -> str:
+        return self.task.name
+
+    @property
+    def step_count(self) -> int | None:
+        """Unknown in advance: a task's steps depend on what its code does."""
+        return None
+
+
+Run = WorkflowRun | TaskRun
+
 
 @dataclass(frozen=True, slots=True)
 class Job:
-    """Workflows executed in order in one isolated browser context."""
+    """Workflows (or task runs) executed in order in one isolated browser context."""
 
-    runs: tuple[WorkflowRun, ...]
+    runs: tuple[Run, ...]
     variables: Mapping[str, str] = field(default_factory=dict)
     """Variables visible to every workflow of the job."""
     secrets: Mapping[str, str] = field(default_factory=dict)
-    """Like variables, but values are redacted from outputs, errors and logs."""
+    """Like variables, but values are redacted from outputs, errors and logs (tasks read
+    them with ``nauto.secret(name)``)."""
     id: str = field(default_factory=lambda: uuid.uuid4().hex)
     name: str | None = None
+    retries: int = 0
+    """Times a failed job is started again from scratch (a task's ``retries``)."""
+    timeout: float | None = None
+    """Seconds the job may take; overrides the runner's ``job_timeout`` when set."""
 
     def __post_init__(self) -> None:
         if not self.runs:
@@ -63,11 +98,62 @@ class Job:
         _check_variables("secret", self.secrets)
         if not re.fullmatch(r"[A-Za-z0-9_.-]{1,128}", self.id):
             raise ValueError(f"invalid job id {self.id!r}")
+        if not 0 <= self.retries <= 10:
+            raise ValueError("job retries must be between 0 and 10")
 
     @property
     def label(self) -> str:
-        """Display name: the explicit name or the workflow names joined by ``+``."""
-        return self.name or "+".join(run.workflow.name for run in self.runs)
+        """Display name: the explicit name or the run names joined by ``+``."""
+        return self.name or "+".join(run.name for run in self.runs)
+
+    @property
+    def runs_tasks(self) -> bool:
+        return any(isinstance(run, TaskRun) for run in self.runs)
+
+    @classmethod
+    def of_task(
+        cls,
+        task: Task[..., Any],
+        inputs: Mapping[str, object] | None = None,
+        *,
+        secrets: Mapping[str, str] | None = None,
+        id: str | None = None,
+        name: str | None = None,
+    ) -> Job:
+        """A job running ``task`` once with ``inputs`` (using the task's retries and
+        timeout)."""
+        return cls(
+            runs=(TaskRun(task, dict(inputs or {})),),
+            secrets=dict(secrets or {}),
+            id=id or uuid.uuid4().hex,
+            name=name,
+            retries=task.retries,
+            timeout=task.timeout,
+        )
+
+    @classmethod
+    def task_matrix(
+        cls,
+        task: Task[..., Any],
+        rows: Iterable[Mapping[str, object]],
+        *,
+        inputs: Mapping[str, object] | None = None,
+        secrets: Mapping[str, str] | None = None,
+    ) -> list[Job]:
+        """One job per row (row values override ``inputs``); with several rows, job
+        names get a ``[row number]`` suffix."""
+        table = list(rows) or [{}]
+        base = dict(inputs or {})
+        numbered = len(table) > 1
+        return [
+            cls.of_task(
+                task,
+                {**base, **row},
+                secrets=secrets,
+                name=f"{task.name}[{number}]" if numbered else task.name,
+            )
+            for number, row in enumerate(table, start=1)
+        ]
 
     @classmethod
     def of(

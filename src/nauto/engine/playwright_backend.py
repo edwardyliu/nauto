@@ -20,8 +20,10 @@ import logging
 import os
 import re
 import sys
+import tempfile
 from collections.abc import Mapping
-from typing import Any, Final
+from pathlib import Path
+from typing import TYPE_CHECKING, Any, Final
 
 from playwright.async_api import (
     Browser,
@@ -82,6 +84,10 @@ from nauto.ir import (
     WaitForLoadState,
     WaitForUrl,
 )
+
+if TYPE_CHECKING:
+    from nauto.automation.aio import AsyncBrowser
+    from nauto.automation.context import RunContext
 
 __all__ = ["PlaywrightBackend", "PlaywrightDriver", "PlaywrightSession", "scrubbed_environment"]
 
@@ -155,13 +161,37 @@ def normalize_selector(selector: str) -> str:
 class PlaywrightSession:
     """An isolated context and its page."""
 
-    def __init__(self, context: BrowserContext, page: Page) -> None:
+    def __init__(self, context: BrowserContext, page: Page, *, tracing: bool = False) -> None:
         self._context = context
         self._driver = PlaywrightDriver(page)
+        self._tracing = tracing
 
     @property
     def driver(self) -> PageDriver:
         return self._driver
+
+    @property
+    def context(self) -> BrowserContext:
+        return self._context
+
+    def automation(self, ctx: RunContext) -> AsyncBrowser:
+        """The session as the Python API's :class:`~nauto.automation.aio.AsyncBrowser`."""
+        from nauto.automation.aio import AsyncBrowser
+
+        return AsyncBrowser(self._context, ctx)
+
+    async def stop_trace(self, keep: bool) -> bytes | None:
+        """Stop the Playwright trace started with the session; its zip if ``keep``."""
+        if not self._tracing:
+            return None
+        self._tracing = False
+        if not keep:
+            await self._context.tracing.stop()
+            return None
+        with tempfile.TemporaryDirectory(prefix="nauto-trace-") as scratch:
+            path = Path(scratch) / "trace.zip"
+            await self._context.tracing.stop(path=path)
+            return path.read_bytes()
 
     async def capture_frame(self, *, quality: int, timeout_ms: float) -> bytes | None:
         page = self._driver.page
@@ -220,6 +250,10 @@ class PlaywrightBackend:
         config = self._config
         options: dict[str, Any] = {"headless": config.headless}
         args: list[str] = []
+        if config.slow_mo:
+            options["slow_mo"] = config.slow_mo
+        if config.proxy:
+            options["proxy"] = config.proxy_settings()
         if config.channel:
             options["channel"] = config.channel
         if config.browser == "chromium":
@@ -260,30 +294,36 @@ class PlaywrightBackend:
         )
         return browser
 
-    async def open_session(self, browser: Browser) -> PlaywrightSession:
+    async def open_session(self, browser: Browser, *, downloads: bool = False) -> PlaywrightSession:
+        """A fresh isolated context with one page. ``downloads`` lets pages download
+        files (Python tasks save them as artifacts); workflows never need it."""
         config = self._config
         blocking = bool(config.block_resources)
         context = await browser.new_context(
             viewport={"width": config.viewport[0], "height": config.viewport[1]},
-            accept_downloads=False,
+            accept_downloads=downloads,
             ignore_https_errors=config.ignore_https_errors,
             locale=config.locale,
             timezone_id=config.timezone_id,
             user_agent=config.user_agent,
             permissions=[],
+            storage_state=config.storage_state,
             # Service workers could fetch resources without passing through route().
             service_workers="block" if blocking else "allow",
         )
+        tracing = config.trace != "off"
         try:
             context.set_default_timeout(config.step_timeout * 1000)
             context.set_default_navigation_timeout(config.navigation_timeout * 1000)
             if blocking:
                 await context.route("**/*", self._block_resources)
+            if tracing:
+                await context.tracing.start(screenshots=True, snapshots=True, sources=False)
             page = await context.new_page()
         except BaseException:
             await context.close()
             raise
-        return PlaywrightSession(context, page)
+        return PlaywrightSession(context, page, tracing=tracing)
 
     async def _block_resources(self, route: Route) -> None:
         if route.request.resource_type in self._config.block_resources:

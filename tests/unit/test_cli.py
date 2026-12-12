@@ -10,20 +10,53 @@ import pytest
 import nauto
 from nauto.cli import _config, _parser, dump_workflow, main, write_junit
 from nauto.results import JobResult, RunReport, Status, StepResult, WorkflowResult
-from tests.support import EXAMPLES
+from tests.support import EXAMPLES, flow
 
 
 def test_validate(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     good = EXAMPLES / "waits.xml"
-    bad = tmp_path / "bad.nauto"
-    bad.write_text("import os\n", encoding="utf-8")
+    bad = tmp_path / "bad.json"
+    bad.write_text('{"name": "x", "steps": []}', encoding="utf-8")
     assert main(["validate", str(good)]) == 0
     assert "OK      " in capsys.readouterr().out
     assert main(["validate", str(good), str(bad)]) == 2
-    assert "imports are not allowed" in capsys.readouterr().err
+    assert "needs at least one step" in capsys.readouterr().err
 
 
-@pytest.mark.parametrize("name", ["signup.nauto", "mouse.json", "waits.xml", "events.csv"])
+def test_validate_python_scripts_without_running_them(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    marker = tmp_path / "ran.txt"
+    script = tmp_path / "shop.py"
+    script.write_text(
+        "import nauto\n"
+        f"open({str(marker)!r}, 'w').write('ran')\n"
+        "@nauto.task\n"
+        "def buy(page, sku: str, qty: int = 1):\n"
+        "    pass\n",
+        encoding="utf-8",
+    )
+    assert main(["validate", str(script)]) == 0
+    assert "1 task(s): buy(sku, qty=1)" in capsys.readouterr().out
+    assert not marker.exists(), "validate must never execute the script"
+    broken = tmp_path / "broken.py"
+    broken.write_text("@nauto.task\ndef nope(:\n", encoding="utf-8")
+    assert main(["validate", str(broken)]) == 2
+    assert "broken.py:2" in capsys.readouterr().err
+
+
+def test_new_creates_a_runnable_template(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    target = tmp_path / "my-scraper.py"
+    assert main(["new", str(target)]) == 0
+    assert "def my_scraper(page: nauto.Page" in target.read_text(encoding="utf-8")
+    assert main(["validate", str(target)]) == 0
+    assert main(["new", str(target)]) == 2, "never overwrite without --force"
+    assert "exists" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("name", ["mouse.json", "waits.xml", "events.csv"])
 def test_compile_round_trips(name: str, capsys: pytest.CaptureFixture[str]) -> None:
     assert main(["compile", str(EXAMPLES / name)]) == 0
     document = capsys.readouterr().out
@@ -118,7 +151,7 @@ def test_junit(tmp_path: Path) -> None:
 
 
 def test_dump_workflow_is_minimal() -> None:
-    (workflow,) = nauto.loads('workflow("w")\nclick("#a", button="right")', format="dsl")
+    workflow = flow('workflow("w")\nclick("#a", button="right")')
     assert dump_workflow(workflow) == {
         "name": "w",
         "steps": [{"action": "click", "selector": "#a", "button": "right"}],

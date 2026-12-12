@@ -7,9 +7,13 @@ implements them with Playwright, and the test-suite implements them with fakes.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Protocol, TypeVar
+from typing import TYPE_CHECKING, Protocol, TypeVar
 
 from nauto.ir import Step
+
+if TYPE_CHECKING:
+    from nauto.automation.aio import AsyncBrowser
+    from nauto.automation.context import RunContext
 
 __all__ = ["Backend", "BrowserHandle", "DriverOutput", "PageDriver", "Session"]
 
@@ -40,8 +44,16 @@ class Session(Protocol):
     @property
     def driver(self) -> PageDriver: ...
 
+    def automation(self, ctx: RunContext) -> AsyncBrowser:
+        """The session as the Python API's ``AsyncBrowser`` (for Python tasks)."""
+        ...
+
     async def capture_frame(self, *, quality: int, timeout_ms: float) -> bytes | None:
         """A JPEG of the page as it is now (for live view), or `None` if there is none."""
+        ...
+
+    async def stop_trace(self, keep: bool) -> bytes | None:
+        """Stop the session's trace (if tracing); return the trace zip when ``keep``."""
         ...
 
     async def close(self) -> None: ...
@@ -67,4 +79,4 @@ class Backend(Protocol[BrowserT]):
 
     async def launch(self) -> BrowserT: ...
 
-    async def open_session(self, browser: BrowserT) -> Session: ...
+    async def open_session(self, browser: BrowserT, *, downloads: bool = False) -> Session: ...

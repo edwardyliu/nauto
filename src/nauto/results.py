@@ -5,11 +5,23 @@ from __future__ import annotations
 from datetime import datetime
 from enum import StrEnum
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-__all__ = ["Artifact", "JobResult", "RunReport", "Status", "StepResult", "WorkflowResult"]
+from nauto.errors import TaskFailedError
+
+__all__ = [
+    "Artifact",
+    "ArtifactKind",
+    "JobResult",
+    "RunReport",
+    "Status",
+    "StepResult",
+    "WorkflowResult",
+]
+
+ArtifactKind = Literal["snapshot", "screenshot", "pdf", "download", "trace"]
 
 
 class Status(StrEnum):
@@ -41,7 +53,7 @@ class StepResult(_Result):
 
 class Artifact(_Result):
     name: str
-    kind: Literal["snapshot", "screenshot"]
+    kind: ArtifactKind
     media_type: str
     size: int
     path: Path | None = None
@@ -49,8 +61,19 @@ class Artifact(_Result):
     data: bytes | None = Field(default=None, exclude=True, repr=False)
     """In-memory content when there is no ``artifacts_dir`` (excluded from JSON)."""
 
+    def read_bytes(self) -> bytes:
+        """The artifact's content, from memory or from its file."""
+        if self.data is not None:
+            return self.data
+        if self.path is not None:
+            return self.path.read_bytes()
+        raise ValueError(f"artifact {self.name} has no content")
+
 
 class WorkflowResult(_Result):
+    """A workflow's outcome; a Python task is reported as one workflow whose steps are the
+    browser actions it performed."""
+
     name: str
     env: str | None = None
     status: Status
@@ -74,12 +97,16 @@ class JobResult(_Result):
     duration_ms: float = 0.0
     workflows: tuple[WorkflowResult, ...] = ()
     outputs: tuple[str, ...] = ()
-    """Messages from ``log`` steps, in order (secrets redacted)."""
+    """Messages from ``log`` steps and ``nauto.log()``, in order (secrets redacted)."""
     variables: dict[str, str] = Field(default_factory=dict)
     """Final non-secret variables (secrets redacted)."""
     artifacts: tuple[Artifact, ...] = ()
     error: str | None = None
     """Why the job failed, when the failure is not attributable to a single step."""
+    value: Any = None
+    """What a Python task returned, converted to JSON-compatible data (secrets redacted)."""
+    traceback: str | None = None
+    """The script's part of the traceback when a Python task raised an exception."""
 
     @property
     def ok(self) -> bool:
@@ -107,3 +134,32 @@ class RunReport(_Result):
     @property
     def ok(self) -> bool:
         return all(job.ok for job in self.jobs)
+
+    @property
+    def values(self) -> list[Any]:
+        """What each job's task returned, in input order (``None`` for failed jobs)."""
+        return [job.value if job.ok else None for job in self.jobs]
+
+    @property
+    def value(self) -> Any:
+        """The return value of a single task run.
+
+        Raises :class:`~nauto.errors.TaskFailedError` if that run failed, and
+        :class:`ValueError` if the report holds more than one job (use :attr:`values`).
+        """
+        if len(self.jobs) != 1:
+            raise ValueError(f"the report has {len(self.jobs)} jobs; use .values")
+        job = self.jobs[0]
+        if not job.ok:
+            reason = job.error or _first_step_error(job) or job.status.value
+            raise TaskFailedError(f"{job.name} {job.status.value}: {reason}")
+        return job.value
+
+
+def _first_step_error(job: JobResult) -> str | None:
+    for workflow in job.workflows:
+        step = workflow.failed_step
+        if step is not None:
+            label = f" {step.label}" if step.label else ""
+            return f"{step.action}{label}: {step.error}"
+    return None

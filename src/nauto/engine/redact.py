@@ -24,6 +24,11 @@ class Redactor:
     def __bool__(self) -> bool:
         return bool(self._secrets)
 
+    def add(self, value: str) -> None:
+        """Start masking ``value`` too (safe to call from any thread)."""
+        if value and value not in self._secrets:
+            self._secrets = sorted({*self._secrets, value}, key=len, reverse=True)
+
     def __call__(self, text: str) -> str:
         for secret in self._secrets:
             if secret in text:

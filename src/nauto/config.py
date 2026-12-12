@@ -9,18 +9,29 @@ from __future__ import annotations
 
 import math
 import os
+import sys
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Annotated, Any, Final, Literal, Self
+from urllib.parse import unquote, urlsplit
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 
 from nauto.errors import ConfigError
 
-__all__ = ["BrowserName", "NetworkPolicy", "ResourceType", "RunnerConfig"]
+__all__ = [
+    "BrowserName",
+    "NetworkPolicy",
+    "ResourceType",
+    "RunnerConfig",
+    "TraceMode",
+    "local_config",
+    "wants_headless",
+]
 
 BrowserName = Literal["chromium", "firefox", "webkit"]
 ResourceType = Literal["image", "media", "font", "stylesheet"]
+TraceMode = Literal["off", "on", "retain-on-failure"]
 
 _ENV_PREFIX: Final = "NAUTO_"
 
@@ -79,6 +90,11 @@ class RunnerConfig(BaseModel):
     """Keep Chromium's OS-level renderer sandbox on. Only disable inside an isolated container."""
     scrub_browser_env: bool = True
     """Launch browsers with a minimal environment so secrets in env vars do not reach them."""
+    slow_mo: Annotated[float, Field(ge=0, le=10_000)] = 0
+    """Milliseconds to pause before each browser operation, to watch a run as it happens."""
+    proxy: str | None = Field(default=None, repr=False)
+    """Send browser traffic through this proxy: `http://host:port`, `socks5://host:port`;
+    credentials may be included (`http://user:password@host:port`)."""
 
     # --- scheduling
     concurrency: Annotated[int, Field(ge=1, le=256)] = 4
@@ -120,12 +136,18 @@ class RunnerConfig(BaseModel):
     """Resource types to skip loading for speed: image, media, font, stylesheet."""
     network: NetworkPolicy = Field(default_factory=NetworkPolicy)
     """URL restrictions applied to every page."""
+    storage_state: Path | None = None
+    """Start every context with the cookies and local storage saved by
+    `Browser.save_state()` (sign in once, reuse the session)."""
 
     # --- results
     artifacts_dir: Path | None = None
     """Where snapshots and screenshots are written; `None` keeps them in memory."""
     screenshot_on_failure: bool = True
-    """Capture a screenshot when a step fails."""
+    """Capture a screenshot when a step or task fails."""
+    trace: TraceMode = "off"
+    """Record a Playwright trace per job (`on`, or `retain-on-failure` to keep only failed
+    jobs' traces) and save it as a `trace` artifact; open it with `playwright show-trace`."""
 
     # --- live view
     live_view_interval: Annotated[float, Field(ge=0.2, le=60)] | None = None
@@ -151,11 +173,42 @@ class RunnerConfig(BaseModel):
             return frozenset(part.strip() for part in value.split(",") if part.strip())
         return value
 
+    @field_validator("proxy")
+    @classmethod
+    def _check_proxy(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        parts = urlsplit(value)
+        if parts.scheme not in {"http", "https", "socks5"} or not parts.hostname:
+            raise ValueError("expected a proxy URL such as http://host:port or socks5://host:port")
+        return value
+
     @model_validator(mode="after")
     def _check_channel(self) -> Self:
         if self.channel and self.browser != "chromium":
             raise ValueError("channel is only supported with browser='chromium'")
+        if self.proxy and self.network.filters_requests:
+            raise ValueError(
+                "proxy cannot be combined with host filtering or private-network blocking "
+                "(those route every browser connection through nauto's own egress proxy)"
+            )
         return self
+
+    def proxy_settings(self) -> dict[str, str] | None:
+        """``proxy`` as Playwright's launch option (credentials split out), or ``None``."""
+        if self.proxy is None:
+            return None
+        parts = urlsplit(self.proxy)
+        netloc = parts.hostname or ""
+        if ":" in netloc:  # IPv6 literal
+            netloc = f"[{netloc}]"
+        if parts.port is not None:
+            netloc = f"{netloc}:{parts.port}"
+        settings = {"server": f"{parts.scheme}://{netloc}"}
+        if parts.username:
+            settings["username"] = unquote(parts.username)
+            settings["password"] = unquote(parts.password or "")
+        return settings
 
     @property
     def pod_count(self) -> int:
@@ -188,6 +241,53 @@ class RunnerConfig(BaseModel):
             return cls.model_validate(values)
         except ValidationError as exc:
             raise ConfigError(_describe(exc)) from None
+
+
+LOCAL_ARTIFACTS: Final = Path("nauto-artifacts")
+_TRUTHY: Final = frozenset({"1", "true", "yes", "on"})
+
+
+def wants_headless(environ: Mapping[str, str] | None = None) -> bool:
+    """Whether a local run should hide the browser when nobody said either way.
+
+    Local runs (``nauto run``, ``python script.py``, :func:`nauto.run`,
+    :func:`nauto.browser`) show the browser, except in CI (``CI`` is set) and on Linux
+    without a display (no ``DISPLAY``/``WAYLAND_DISPLAY``). ``NAUTO_HEADLESS`` decides
+    when it is set.
+    """
+    source = os.environ if environ is None else environ
+    explicit = source.get("NAUTO_HEADLESS", "").strip().lower()
+    if explicit:
+        return explicit in _TRUTHY
+    if source.get("CI", "").strip().lower() in {*_TRUTHY, "1"}:
+        return True
+    platform: str = sys.platform  # a plain str: decided at run time, not by type checkers
+    if platform.startswith("linux"):
+        return not (source.get("DISPLAY") or source.get("WAYLAND_DISPLAY"))
+    return False
+
+
+def local_config(
+    environ: Mapping[str, str] | None = None, *, base: RunnerConfig | None = None, **overrides: Any
+) -> RunnerConfig:
+    """Runner settings for a local run: ``NAUTO_*`` variables, then ``overrides`` (``None``
+    values are ignored), with local defaults: a visible browser when possible (see
+    :func:`wants_headless`) and artifacts in ``./nauto-artifacts``.
+
+    With ``base`` the overrides apply to that configuration instead of the environment.
+    """
+    source = os.environ if environ is None else environ
+    values = {key: value for key, value in overrides.items() if value is not None}
+    if base is not None:
+        try:
+            return base.model_validate({**base.model_dump(), **values})
+        except ValidationError as exc:
+            raise ConfigError(_describe(exc)) from None
+    if "headless" not in values and "NAUTO_HEADLESS" not in source:
+        values["headless"] = wants_headless(source)
+    if "artifacts_dir" not in values and "NAUTO_ARTIFACTS_DIR" not in source:
+        values["artifacts_dir"] = LOCAL_ARTIFACTS
+    return RunnerConfig.from_env(source, **values)
 
 
 def _coerce_env(raw: str) -> object:

@@ -234,3 +234,53 @@ test('navigates with the sidebar links', async () => {
   expect(screen.getByRole('link', { name: 'Scripts' }).getAttribute('aria-current')).toBe('page')
   expect(await screen.findByRole('heading', { name: 'Scripts' })).toBeTruthy()
 })
+
+test('asks for the access token when the service requires one', async () => {
+  let signedIn = false
+  routes({
+    'GET /api/session': () => ok({ required: true, authenticated: signedIn }),
+    'POST /api/session': (url, options) => {
+      if (JSON.parse(options.body).token !== 'right-token-1234567') {
+        return json({ status: 'error', message: 'that is not the access token', auth: 'required' }, 401)
+      }
+      signedIn = true
+      return ok({ required: true, authenticated: true })
+    },
+  })
+  render(<App />)
+  const form = await screen.findByRole('form', { name: 'sign in' })
+  fireEvent.change(within(form).getByLabelText(/Access token/), { target: { value: 'wrong' } })
+  fireEvent.click(within(form).getByRole('button', { name: 'Sign in' }))
+  expect(await within(form).findByText('that is not the access token')).toBeTruthy()
+  fireEvent.change(within(form).getByLabelText(/Access token/), { target: { value: 'right-token-1234567' } })
+  fireEvent.click(within(form).getByRole('button', { name: 'Sign in' }))
+  await waitFor(() => expect(screen.queryByRole('form', { name: 'sign in' })).toBeNull())
+  expect(screen.getByRole('link', { name: 'Scripts' })).toBeTruthy()
+})
+
+test('a 401 from any call shows the sign-in screen', async () => {
+  routes({ 'GET /api/tasks': () => json({ status: 'error', message: 'sign in', auth: 'required' }, 401) })
+  render(<App />)
+  expect(await screen.findByRole('form', { name: 'sign in' })).toBeTruthy()
+})
+
+test('shows what Python tasks returned', async () => {
+  window.history.replaceState(null, '', '/#/tasks/abc123')
+  detail = () => ({
+    ...task({ status: 'passed', finished: 1_700_000_009, jobs_done: 1, jobs_passed: 1 }),
+    jobs: [job({ status: 'passed', step: null, steps_total: null, steps_done: 3, finished: 1_700_000_009 })],
+    result: {
+      kind: 'python',
+      passed: 1,
+      failed: 0,
+      emailed: false,
+      rows: [{ usrId: 'buy[1]', env: '', name: 'buy', status: 'passed', orderId: '', memos: '', error: '', value: { sku: 'A1', qty: 2 } }],
+    },
+  })
+  render(<App />)
+  const results = await screen.findByRole('table', { name: 'results' })
+  expect(within(results).getByText('Returned')).toBeTruthy()
+  expect(within(results).getByText('{"sku":"A1","qty":2}')).toBeTruthy()
+  expect(within(results).getByText('Task')).toBeTruthy()
+  expect(screen.getByText(/3 steps/)).toBeTruthy()
+})

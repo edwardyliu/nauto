@@ -1,6 +1,15 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 
-import { fetchCatalog, fetchConfig, fetchTasks, fetchWorkers, submitTask } from './api.js'
+import {
+  fetchCatalog,
+  fetchConfig,
+  fetchSession,
+  fetchTasks,
+  fetchWorkers,
+  onAuthRequired,
+  signOut,
+  submitTask,
+} from './api.js'
 import { useHashLocation, usePolling } from './hooks.js'
 import { isActive, STATUS } from './status.js'
 import { AppTheme } from './theme.jsx'
@@ -8,9 +17,10 @@ import AppShell from './components/AppShell.jsx'
 import Notification from './components/Notification.jsx'
 import OrdersTable from './components/OrdersTable.jsx'
 import ScriptsView from './components/ScriptsView.jsx'
+import SignIn from './components/SignIn.jsx'
 import TasksView from './components/TasksView.jsx'
 
-const DEFAULT_CONFIG = { editable: false, email: true, formats: ['dsl'], max_rows: 500 }
+const DEFAULT_CONFIG = { editable: false, email: true, formats: ['python'], max_rows: 500, auth: false }
 const SEVERITY = { passed: 'success', failed: 'error', error: 'warning' }
 const OUTCOME = { passed: 'passed', failed: 'failed', error: 'stopped with an error' }
 // The browser's Notification API (not the snackbar component imported above).
@@ -24,7 +34,37 @@ export default function App() {
   )
 }
 
+// Asks for the access token when the service requires one: when the session check
+// says so, or whenever the API answers 401 (e.g. after the token was rotated).
 function Workspace() {
+  const [access, setAccess] = useState('open')
+
+  useEffect(() => {
+    let cancelled = false
+    fetchSession()
+      .then((state) => {
+        if (!cancelled && state.required && !state.authenticated) setAccess('sign-in')
+      })
+      .catch(() => {}) // a 401 is handled below; older services have no sessions
+    const stop = onAuthRequired(() => setAccess('sign-in'))
+    return () => {
+      cancelled = true
+      stop()
+    }
+  }, [])
+
+  if (access === 'sign-in') return <SignIn onSignedIn={() => setAccess('open')} />
+  return (
+    <Console
+      onSignOut={async () => {
+        await signOut().catch(() => {})
+        setAccess('sign-in')
+      }}
+    />
+  )
+}
+
+function Console({ onSignOut }) {
   const [location, navigate] = useHashLocation()
   const [config, setConfig] = useState(DEFAULT_CONFIG)
   const [catalog, setCatalog] = useState([])
@@ -149,6 +189,7 @@ function Workspace() {
         workers={workers}
         desktop={desktop}
         onToggleDesktop={toggleDesktop}
+        onSignOut={config.auth ? onSignOut : undefined}
       >
         {location.tab === 'run' && (
           <OrdersTable
