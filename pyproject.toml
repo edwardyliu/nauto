@@ -116,7 +116,7 @@ select = [
 "src/nauto/cli.py" = ["T20"]
 "src/nauto/client.py" = ["T20"]
 # The automation API takes Playwright-style `timeout=` arguments (seconds) by design.
-"src/nauto/automation/**" = ["ASYNC109"]
+"src/nauto/api/**" = ["ASYNC109"]
 
 [tool.ruff.lint.flake8-pytest-style]
 fixture-parentheses = false

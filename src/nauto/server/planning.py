@@ -16,14 +16,14 @@ from dataclasses import dataclass, field
 from itertools import groupby
 from typing import Any, Final
 
-from nauto.errors import ConfigError
-from nauto.ir import Workflow
-from nauto.jobs import Job, WorkflowRun
-from nauto.results import JobResult, RunReport, Status
+from nauto.core.errors import ConfigError
+from nauto.core.results import JobResult, RunReport, Status
+from nauto.engine.jobs import Job, WorkflowRun
 from nauto.scripting.analyze import ScriptInfo, TaskInfo, analyze
 from nauto.server.catalog import FIND_ORDER, GET_ORDER_BY_ID, SWAP_USER, Catalog, parse_script
 from nauto.server.requests import Row, RunRequest, TaskRequest
 from nauto.server.store import JobInfo
+from nauto.workflows.ir import Workflow
 
 __all__ = [
     "Plan",
@@ -299,7 +299,7 @@ def resolve_python(request: RunRequest, catalog: Catalog) -> PythonScript:
 
 def plan_python(script: PythonScript, request: RunRequest) -> PythonPlan:
     """Choose the task and check every row's inputs against its parameters. Raises
-    :class:`~nauto.errors.ScriptError`."""
+    :class:`~nauto.core.errors.ScriptError`."""
     task = script.info.task(request.task, source=script.label)
     rows = request.rows or [{}]
     task.check_inputs(set(request.variables), [set(row) for row in request.rows] or None)

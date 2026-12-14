@@ -31,8 +31,8 @@ from typing import Any, Final, Literal, cast
 from redis import Redis
 from redis.exceptions import RedisError
 
-from nauto.events import RunEvent
-from nauto.jobs import Job
+from nauto.core.events import RunEvent
+from nauto.engine.jobs import Job
 from nauto.server.settings import ServerSettings
 
 __all__ = [
@@ -62,7 +62,7 @@ class JobInfo:
 
 
 def describe_jobs(jobs: Sequence[Job]) -> list[JobInfo]:
-    """Job descriptions for nauto :class:`~nauto.jobs.Job` objects."""
+    """Job descriptions for nauto :class:`~nauto.engine.jobs.Job` objects."""
     infos = []
     for job in jobs:
         counts = [run.step_count for run in job.runs]
@@ -516,7 +516,7 @@ class TaskPublisher:
 class _TaskLogHandler(logging.Handler):
     """Copies worker warnings (retries, crashes, email failures) into the task's log."""
 
-    _SKIPPED: Final = ("nauto.script", "nauto.executor", "nauto.server.store", "nauto.events")
+    _SKIPPED: Final = ("nauto.script", "nauto.executor", "nauto.server.store", "nauto.core.events")
 
     def __init__(self, publisher: TaskPublisher) -> None:
         super().__init__(logging.WARNING)

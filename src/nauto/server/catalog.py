@@ -30,12 +30,12 @@ from pathlib import Path
 from typing import Final
 
 import nauto
-from nauto.errors import ConfigError, NautoError, ParseError
-from nauto.ir import Workflow
-from nauto.parsers import DEFAULT_LIMITS, EXTENSIONS, Format, detect_format
-from nauto.parsers.common import decode_text, read_bytes
+from nauto.core.errors import ConfigError, NautoError, ParseError
 from nauto.scripting.analyze import ScriptInfo, analyze
 from nauto.server.requests import ScriptFormat
+from nauto.workflows.ir import Workflow
+from nauto.workflows.parsers import DEFAULT_LIMITS, EXTENSIONS, Format, detect_format
+from nauto.workflows.parsers.common import decode_text, read_bytes
 
 __all__ = [
     "BUNDLED_CATALOG",

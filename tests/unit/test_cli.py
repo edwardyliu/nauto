@@ -9,7 +9,7 @@ import pytest
 
 import nauto
 from nauto.cli import _config, _parser, dump_workflow, main, write_junit
-from nauto.results import JobResult, RunReport, Status, StepResult, WorkflowResult
+from nauto.core.results import JobResult, RunReport, Status, StepResult, WorkflowResult
 from tests.support import EXAMPLES, flow
 
 

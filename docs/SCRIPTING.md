@@ -153,8 +153,8 @@ pydantic models, paths and dates included) and becomes the run's `value`: printe
 
 ## 3. Finding elements
 
-Most page methods take a **selector** and act on the **first** element it matches.
-Selectors are [Playwright selectors](https://playwright.dev/python/docs/locators):
+Most page methods take a **selector**: a string that says which element to act on.
+The same selectors work with every browser and driver:
 
 | Selector | Matches |
 |---|---|
@@ -168,10 +168,21 @@ Before acting, nauto waits for the element to be attached, visible, stable, enab
 able to receive events, up to the action's timeout. That is why scripts rarely need
 explicit waits.
 
+**Selectors are strict.** An action, or a read of one value (`click`, `fill`, `text`,
+`attr`, `assert_text` ...), fails with code `AMBIGUOUS_LOCATOR` when its selector
+matches several elements, and the error lists what it matched. Make the selector more
+specific, or pick one element: `page.find(".item").first`, `.last`, `.nth(2)` or
+`.filter(has_text="Tea")`. Waits and visibility checks (`wait_for`, `exists`,
+`is_visible`, `assert_visible`, `assert_hidden`) look at the first match, and `texts`,
+`attrs`, `count` and `all` read every match. `strict_selectors=False` (or
+`NAUTO_STRICT_SELECTORS=false`) brings back nauto 2's first-match actions; JSON, XML and
+CSV workflows always use the first match.
+
 `page.find(selector)` gives an **element** handle and `page.all(selector)` every current
 match. Handles are looked up again on every use, so they keep working while the page
 changes. They have the same actions without the selector, plus `find`, `all`, `texts`,
-`count` and `extract` to search inside them:
+`count` and `extract` to search inside them, and `first`, `last`, `nth(i)` and
+`filter(has_text=...)` to narrow them down:
 
 ```python
 import nauto
@@ -220,6 +231,7 @@ def actions(page: nauto.Page) -> None:
     page.right_click("#context")
     page.hover("#tooltip-target")
     page.drag_to("#card", "#done")
+    page.drag_by("#slider .handle", 120, 0)  # press, move by (dx, dy), release
 
     # text and forms
     page.fill("#name", "Ada")  # replaces the value at once
@@ -732,7 +744,7 @@ UI's **Reference** drawer.
 |---|---|
 | Navigation | `goto`, `back`, `forward`, `reload`, `url`, `title`, `content` |
 | Finding | `find`, `all`, `frame`, `get_by_text`, `get_by_role`, `get_by_label`, `get_by_placeholder`, `get_by_test_id` |
-| Actions | `click`, `double_click`, `right_click`, `hover`, `fill`, `type`, `press`, `clear`, `check`, `uncheck`, `set_checked`, `select`, `upload`, `focus`, `blur`, `scroll_into_view`, `drag_to`, `dispatch`, `fill_form` |
+| Actions | `click`, `double_click`, `right_click`, `hover`, `fill`, `type`, `press`, `clear`, `check`, `uncheck`, `set_checked`, `select`, `upload`, `focus`, `blur`, `scroll_into_view`, `drag_to`, `drag_by`, `dispatch`, `fill_form` |
 | Keyboard and mouse | `press_key`, `type_text`, `key_down`, `key_up`, `mouse_move`, `mouse_down`, `mouse_up`, `mouse_click`, `scroll_by`, `scroll_to_bottom`, `set_viewport` |
 | Reading | `text`, `texts`, `html`, `attr`, `attrs`, `value`, `count`, `exists`, `is_visible`, `is_enabled`, `is_checked`, `table`, `table_rows`, `links`, `extract`, `evaluate` |
 | Waiting | `wait_for`, `wait_for_text`, `wait_for_url`, `wait_for_load`, `wait_until`, `wait` |
@@ -743,21 +755,29 @@ UI's **Reference** drawer.
 
 **`Element`** (from `find`, `all`, `get_by_*`): `click`, `double_click`, `right_click`,
 `hover`, `fill`, `type`, `press`, `clear`, `check`, `uncheck`, `set_checked`, `select`,
-`upload`, `focus`, `blur`, `scroll_into_view`, `drag_to`, `dispatch`, `wait_for`,
-`screenshot`, `text`, `html`, `attr`, `value`, `exists`, `is_visible`, `is_enabled`,
-`is_checked`, `box`, `evaluate`, `find`, `all`, `count`, `texts`, `extract`,
-`assert_visible`, `assert_hidden`, `assert_text`, `assert_value`, `assert_checked`.
+`upload`, `focus`, `blur`, `scroll_into_view`, `drag_to`, `drag_by`, `dispatch`,
+`wait_for`, `screenshot`, `text`, `html`, `attr`, `value`, `exists`, `is_visible`,
+`is_enabled`, `is_checked`, `box`, `evaluate`, `find`, `all`, `count`, `texts`,
+`extract`, `first`, `last`, `nth`, `filter`, `locator`, `assert_visible`,
+`assert_hidden`, `assert_text`, `assert_value`, `assert_checked`.
 
 **`Browser`** (`page.browser`): `page`, `pages`, `new_page`, `next_page`, `cookies`,
 `add_cookies`, `clear_cookies`, `save_state`, `set_headers`, `set_offline`,
-`grant_permissions`, `set_geolocation`, `add_init_script`.
+`grant_permissions`, `set_geolocation`, `add_init_script`, `capabilities` (what the
+browser driver can do: `nauto.Capability.PDF in page.browser.capabilities`).
 
 **`Response`** (from `fetch` and captures): `url`, `status`, `headers`, `body`, `method`,
 `ok`, `text()`, `json()`.
 
 The async classes (`AsyncPage`, `AsyncElement`, `AsyncFrame`, `AsyncBrowser`) have the same
-methods as coroutines, plus `playwright_page`, `playwright_context` and `locator` to reach
-Playwright's own objects.
+methods as coroutines, plus `native` on pages and browsers: the driver's own object (a
+Playwright `Page` or `BrowserContext` with the default driver), for anything nauto
+lacks. Code that uses it only works with that driver.
+
+Errors carry a stable `code` (`ELEMENT_NOT_FOUND`, `ELEMENT_NOT_ACTIONABLE`,
+`AMBIGUOUS_LOCATOR`, `NAVIGATION_FAILED`, `POLICY_BLOCKED`, `UNSUPPORTED` ...), a `hint`
+and `details`; `exc.to_dict()` gives all three as JSON-ready data. Step results in
+reports carry the same `code` and `hint`.
 
 ## 19. Moving from `.nauto` scripts
 

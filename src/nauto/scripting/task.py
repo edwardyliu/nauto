@@ -22,7 +22,7 @@ arrive as text are converted to the parameter's annotated type: ``int``, ``float
 ``Literal[...]``, enums and ``X | None`` (empty or ``none`` gives ``None``).
 
 The return value becomes the run's result (converted to JSON-compatible data).
-``async def`` tasks receive an :class:`~nauto.automation.aio.AsyncPage` instead.
+``async def`` tasks receive an :class:`~nauto.api.aio.AsyncPage` instead.
 """
 
 from __future__ import annotations
@@ -41,7 +41,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Final, Generic, Literal, ParamSpec, TypeVar, get_args, get_origin, overload
 
-from nauto.errors import ConfigError, InputError
+from nauto.core.errors import ConfigError, InputError
 
 __all__ = ["TASK_NAME", "Param", "Task", "coerce", "task"]
 
@@ -142,7 +142,7 @@ class Task(Generic[P, R]):
 
     def bind(self, inputs: Mapping[str, object]) -> dict[str, object]:
         """Check ``inputs`` against the task's parameters and convert text values to the
-        annotated types. Raises :class:`~nauto.errors.InputError`."""
+        annotated types. Raises :class:`~nauto.core.errors.InputError`."""
         known = {param.name: param for param in self.params}
         bound: dict[str, object] = {}
         for key, value in inputs.items():

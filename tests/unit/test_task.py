@@ -10,7 +10,7 @@ from typing import Literal
 import pytest
 
 import nauto
-from nauto.errors import ConfigError, InputError
+from nauto.core.errors import ConfigError, InputError
 from nauto.scripting.task import Task, coerce
 
 

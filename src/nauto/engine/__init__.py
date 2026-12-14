@@ -1,6 +1,6 @@
-"""Execution engine: runner, browser pool, executors and the Playwright adapter.
+"""Execution engine: runner, browser pool, sessions, workflow and task executors.
 
-Names are re-exported lazily so that importing one engine module (``nauto.engine.artifacts``)
+Names are re-exported lazily so that importing one engine module (``nauto.engine.pool``)
 does not import the whole runner.
 """
 
@@ -10,32 +10,19 @@ import importlib
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
-    from nauto.engine.backend import Backend, BrowserHandle, DriverOutput, PageDriver, Session
     from nauto.engine.pool import BrowserPool, Lease, PoolStats
     from nauto.engine.runner import Runner
+    from nauto.engine.sessions import Browsers, Session
 
-__all__ = [
-    "Backend",
-    "BrowserHandle",
-    "BrowserPool",
-    "DriverOutput",
-    "Lease",
-    "PageDriver",
-    "PoolStats",
-    "Runner",
-    "Session",
-]
+__all__ = ["BrowserPool", "Browsers", "Lease", "PoolStats", "Runner", "Session"]
 
 _HOMES = {
-    "Backend": "backend",
-    "BrowserHandle": "backend",
-    "DriverOutput": "backend",
-    "PageDriver": "backend",
-    "Session": "backend",
     "BrowserPool": "pool",
     "Lease": "pool",
     "PoolStats": "pool",
     "Runner": "runner",
+    "Browsers": "sessions",
+    "Session": "sessions",
 }
 
 

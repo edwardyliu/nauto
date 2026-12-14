@@ -6,10 +6,10 @@ SMTP or API credentials; only ``NAUTO_SECRET_*`` script secrets), writes the job
 specification to the host's stdin as one JSON document and reads its progress from the
 host's stdout, one JSON object per line:
 
-* ``{"type": "event", "event": {...}}``: a :class:`~nauto.events.RunEvent` (``to_dict()``);
+* ``{"type": "event", "event": {...}}``: a :class:`~nauto.core.events.RunEvent` (``to_dict()``);
 * ``{"type": "frame", "job_id": ..., "job": ..., "ts": ..., "data": "<base64 JPEG>"}``;
 * ``{"type": "log", "level": ..., "message": ...}``: output not tied to a job;
-* ``{"type": "report", "report": {...}}``: the :class:`~nauto.results.RunReport`;
+* ``{"type": "report", "report": {...}}``: the :class:`~nauto.core.results.RunReport`;
 * ``{"type": "error", "message": ...}``: the script could not be loaded.
 
 Only JSON crosses the pipe (never pickle), so a script cannot make the worker deserialise
@@ -36,12 +36,12 @@ import threading
 from pathlib import Path
 from typing import IO, Any, Final
 
-from nauto.automation.context import current
-from nauto.config import RunnerConfig
+from nauto.api.context import current
+from nauto.core.config import RunnerConfig
+from nauto.core.errors import NautoError
+from nauto.core.events import RunEvent
+from nauto.engine.jobs import Job
 from nauto.engine.runner import Runner
-from nauto.errors import NautoError
-from nauto.events import RunEvent
-from nauto.jobs import Job
 from nauto.scripting.loader import load_script
 
 __all__ = ["main"]

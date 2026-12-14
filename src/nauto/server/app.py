@@ -77,7 +77,7 @@ from rq.job import JobStatus
 from rq.serializers import JSONSerializer
 from werkzeug.exceptions import HTTPException
 
-from nauto.errors import ConfigError, NautoError, ParseError, ScriptError
+from nauto.core.errors import ConfigError, NautoError, ParseError, ScriptError
 from nauto.scripting.analyze import ScriptInfo, analyze
 from nauto.server.catalog import (
     CUSTOM_ENV,

@@ -22,9 +22,9 @@ from pathlib import Path
 from typing import IO, Any, Final
 from urllib.parse import quote, urlsplit
 
-from nauto.errors import ConfigError
-from nauto.parsers import read_text
+from nauto.core.errors import ConfigError
 from nauto.scripting.analyze import analyze
+from nauto.workflows.parsers import read_text
 
 __all__ = ["Client", "ServiceError", "submit_script"]
 

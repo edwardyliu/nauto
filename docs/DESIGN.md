@@ -48,7 +48,7 @@ flowchart LR
         X["Executor<br/>templates · policy · retries"]
         A["automation API<br/>Page · Element · Frame · Browser<br/>(async core, generated sync)"]
         POOL["BrowserPool<br/>pods · capacity · recycling"]
-        PB["PlaywrightBackend<br/>contexts · tracing"]
+        PB["Driver port → PlaywrightDriver<br/>sessions · contexts · tracing"]
         EP["EgressProxy<br/>network policy"]
         RES["Results<br/>JobResult · RunReport"]
     end
@@ -67,7 +67,7 @@ flowchart LR
     DOCS --> P --> J
     J --> R
     R --> TX --> A
-    R --> X --> PB
+    R --> X --> A
     A --> PB
     R --> POOL --> PB --> B
     PB -. "pods launched behind" .-> EP -. "every connection" .-> B
@@ -82,53 +82,60 @@ flowchart LR
 
 ### Layers and dependency rule
 
+nauto 3 reorganised the library around a driver port; see
+[V3-ARCHITECTURE.md](V3-ARCHITECTURE.md) for the target design and the phases still to come.
+
 | Layer | Package | Depends on | Purpose |
 |---|---|---|---|
-| IR | `nauto.ir`, `nauto.template` | pydantic | Immutable, validated workflow model; `${var}` rendering |
-| Parsers | `nauto.parsers` | IR, defusedxml | Declarative formats → IR, with resource limits |
-| Scripting | `nauto.scripting` | standard library | Tasks, input conversion, static analysis, script loading, `log`, `secret`, local runs, the script host |
-| Automation | `nauto.automation` | Playwright, engine utilities | The browser API (`AsyncPage` ... and the generated sync `Page` ...), run context, sync bridge, standalone sessions |
-| Engine | `nauto.engine` | IR, automation, Playwright | Scheduling, pods, workflow and task execution, network policy |
-| Library API | `nauto` | all of the above | `task`, `Page`, `run`, `main`, `browser`, `load`, `Job`, `Runner`, results |
+| Core | `nauto.core` | pydantic | Errors with codes, configuration and option groups, results, run events, locators, browser specs, capabilities, network policy and egress proxy, artifacts, redaction |
+| Drivers | `nauto.drivers` | core (+ the backend library) | The driver port (`drivers/base.py`) and its adapters: `playwright` (the only module importing Playwright) and `fake` (in memory) |
+| Workflows | `nauto.workflows` | core, defusedxml | The typed step model (IR), `${var}` templates, JSON/XML/CSV parsers, the v1 importer |
+| API | `nauto.api` | core, the driver port | `AsyncPage` ... and the generated sync `Page` ..., run context, sync bridge |
+| Engine | `nauto.engine` | all of the above | Sessions, pool, runner, workflow and task executors, jobs, standalone sessions |
+| Scripting | `nauto.scripting` | core, API, engine | Tasks, input conversion, static analysis, script loading, `log`, `secret`, local runs, the script host |
+| Library API | `nauto` | all of the above | `task`, `Page`, `run`, `main`, `browser`, `load`, `Job`, `Runner`, `Locator`, results |
 | Framework | `nauto.cli`, `nauto.client` | library | Command line, reports (JSON, JUnit), `nauto submit` |
 | Service | `nauto.server` (extra) | library, Flask, RQ, Redis | HTTP API, queue workers, script host driver, email reports, web UI |
 
-Dependencies only point downwards: the library never imports the CLI or the service. The
-service is an optional extra (`pip install 'nauto[server]'`).
+Dependencies only point downwards: the library never imports the CLI or the service, the
+API reaches browsers only through the driver port, and only `nauto.drivers.playwright`
+imports Playwright. `tests/unit/test_architecture.py` checks every import. The service is
+an optional extra (`pip install 'nauto[server]'`).
 
 ### Module map
 
 | Module | Responsibility |
 |---|---|
-| `ir.py` | Step classes (`Goto`, `Click`, `DragAndDrop`, ...), `Workflow`, action registry and aliases, templated-field metadata |
-| `template.py` | Single-pass `${name}` substitution and per-step rendering with re-validation |
-| `parsers/common.py` | Limits, alias resolution, positional binding, validation errors with locations |
-| `parsers/json_format.py`, `xml_format.py`, `csv_format.py` | Format readers |
-| `parsers/legacy.py` | v1 journal importer (explicit command table) |
-| `parsers/data.py` | Data rows for data-driven runs |
-| `jobs.py` | `Job`, `WorkflowRun`, `TaskRun`, `Job.matrix`, `Job.task_matrix` |
+| `core/errors.py` | Exception hierarchy with stable `code`, `hint`, `details` and `to_dict()` |
+| `core/config.py`, `core/options.py` | `RunnerConfig`, `NetworkPolicy`, `NAUTO_*` loading; the `LaunchOptions` and `ContextOptions` drivers receive |
+| `core/locators.py` | `Locator`: typed selector parts, the selector-string parser |
+| `core/specs.py`, `core/capabilities.py` | `BrowserSpec` (`chrome`, `firefox@webdriver` ...), `Capability`/`Capabilities` |
+| `core/results.py`, `core/events.py` | Result models (JSON-serialisable); `RunEvent`, `EventEmitter` |
+| `core/network.py`, `core/egress.py` | Network policy checks and the enforcing proxy |
+| `core/artifacts.py`, `core/redact.py`, `core/environment.py` | Safe artifact files, secret redaction, the scrubbed browser environment |
+| `drivers/base.py` | The port: `Driver`, `BrowserHandle`, `ContextHandle`, `PageHandle`, conditions, events |
+| `drivers/playwright/` | Playwright adapter: launch arguments, contexts, pages, locator compilation, error translation with codes |
+| `drivers/fake.py` | In-memory driver that records every call (unit tests, users' tests) |
+| `workflows/ir.py` | Step classes (`Goto`, `Click`, `DragAndDrop`, ...), `Workflow`, action registry and aliases, templated-field metadata |
+| `workflows/template.py` | Single-pass `${name}` substitution and per-step rendering with re-validation |
+| `workflows/parsers/` | Limits, alias resolution, positional binding, JSON/XML/CSV readers, v1 importer, data rows |
+| `api/aio.py` | `AsyncBrowser`, `AsyncPage`, `AsyncFrame`, `AsyncElement`, `Response`, `each` |
+| `api/sync.py`, `api/_generate.py` | The synchronous classes, generated from `aio.py` |
+| `api/bridge.py` | `Bridge` (coroutines on the browser loop for other threads), `LoopThread` |
+| `api/context.py` | `RunContext`: step recording, error location, logs, artifacts, secrets, cancellation, strictness |
+| `engine/sessions.py` | `Browsers` (driver + egress proxy, pod launches) and `Session` (one context per job) |
+| `engine/runner.py` | Worker coroutines, job attempts, retries, timeouts, fail-fast, live view, traces |
+| `engine/pool.py` | Pods: lazy launch, capacity, recycling, crash retirement, shutdown |
+| `engine/executor.py` | Workflow steps performed through the API, step lifecycle and result recording |
+| `engine/tasks.py` | `TaskExecutor`: inputs, threads, results, tracebacks for Python tasks |
+| `engine/jobs.py` | `Job`, `WorkflowRun`, `TaskRun`, `Job.matrix`, `Job.task_matrix` |
+| `engine/standalone.py` | `nauto.browser()`, `nauto.async_browser()` |
 | `scripting/task.py` | `@task`, `Task`, parameters and text-to-type input conversion |
 | `scripting/analyze.py` | Static analysis: tasks, inputs and syntax errors from the syntax tree (never runs code) |
 | `scripting/loader.py` | Loading (executing) a script file and finding its tasks |
 | `scripting/log.py`, `scripting/secrets.py` | `nauto.log`, `nauto.secret` |
 | `scripting/local.py` | `nauto.run()` for tasks |
 | `scripting/host.py` | The script host process (JSON-lines protocol) |
-| `automation/aio.py` | `AsyncBrowser`, `AsyncPage`, `AsyncFrame`, `AsyncElement`, `Response`, `each` |
-| `automation/sync.py`, `automation/_generate.py` | The synchronous classes, generated from `aio.py` |
-| `automation/bridge.py` | `Bridge` (coroutines on the browser loop for other threads), `LoopThread` |
-| `automation/context.py` | `RunContext`: step recording, error translation, logs, artifacts, secrets, cancellation |
-| `automation/standalone.py` | `nauto.browser()`, `nauto.async_browser()` |
-| `events.py` | `RunEvent`, `EventEmitter`: the live feed of a run (`Runner(on_event=...)`) |
-| `engine/runner.py` | Worker coroutines, job attempts, retries, timeouts, fail-fast |
-| `engine/pool.py` | Pods: lazy launch, capacity, recycling, crash retirement, shutdown |
-| `engine/executor.py` | Workflow step lifecycle and result recording |
-| `engine/tasks.py` | `TaskExecutor`: inputs, threads, results, tracebacks for Python tasks |
-| `engine/backend.py` | Ports (`Backend`, `Session`, `PageDriver`) |
-| `engine/playwright_backend.py` | Playwright adapter: launch options, contexts, step → API mapping |
-| `engine/network.py`, `engine/egress.py` | Network policy checks and the enforcing proxy |
-| `engine/artifacts.py`, `engine/redact.py` | Safe artifact files, secret redaction |
-| `results.py` | Result models (JSON-serialisable) |
-| `config.py` | `RunnerConfig`, `NetworkPolicy`, `NAUTO_*` loading |
 | `cli.py`, `client.py`, `logconfig.py` | CLI, `nauto submit`, structured logging |
 | `server/` | Settings, catalog and script library, request validation, planning, tasks, script host driver (`hosting.py`), task store and publisher (`store.py`), editor reference, report/email, Flask app with token access |
 
@@ -320,17 +327,17 @@ one job per row running every workflow.
 sequenceDiagram
     participant R as Runner worker
     participant P as BrowserPool
-    participant B as PlaywrightBackend
+    participant B as Browsers (driver)
     participant E as Executor
-    participant D as PlaywrightDriver
+    participant D as AsyncPage (API)
     R->>P: acquire lease (wait for capacity / launch pod)
     R->>B: open_session(pod) → new context + page
     loop each workflow, each step
         R->>E: run step
         E->>E: render ${vars} → re-validate
-        E->>E: network policy (goto)
-        E->>D: driver.run(step, timeout) within a safety-net timeout
-        D-->>E: output (value / HTML / PNG) or error
+        E->>D: the step's API call (goto → page.goto ...) within a safety-net timeout
+        D->>D: network policy (goto), then the driver port
+        D-->>E: value, artifact or a nauto error (with a code)
         E->>E: retries · optional → ignored · record StepResult (redacted)
     end
     R->>B: close context (finally, shielded)
@@ -350,9 +357,10 @@ sequenceDiagram
   policy errors are deterministic and are not retried.
 - **Failure evidence.** With `screenshot_on_failure`, the page is captured when a step
   fails.
-- **Selectors.** Playwright selectors (CSS by default, `xpath=`, `text=`, `role=` ...).
-  Bare XPath (`//`, `/`, `(`, `..`) is detected. Actions use the first match, as Selenium
-  did.
+- **Selectors.** CSS by default, `xpath=`, `text=`, `role=` and other engines by prefix,
+  parsed into a driver-neutral `Locator` (`core/locators.py`). Bare XPath (`//`, `/`, `(`,
+  `..`) is detected. Workflow steps use the first match, as Selenium did; Python scripts
+  are strict by default (see section 8).
 
 ### Python tasks
 
@@ -719,7 +727,7 @@ resolved path verified to stay inside. v1 wrote `<page title>.html`, a path trav
 | **Polling UI** | Server-sent events, WebSockets | waitress serves one request per thread, so long-lived streams would exhaust it; polling every 1-2 s with event cursors is cheap, cacheable and proxy-friendly. Cost: up to a second of delay. |
 | **Periodic JPEG screenshots for live view** | CDP screencast, video recording | Works with every engine and backend, needs no per-viewer session, and the newest frame is all a monitor needs. Cost: about 20-60 kB per frame and a little renderer time per second. |
 | **Publisher thread + heartbeat** | Writing to Redis from the event loop; RQ's abandoned-job cleanup | Keeps Redis latency off the browser loop; detects dead workers in a minute instead of after RQ's maintenance interval. |
-| **Actions target the first match** | Playwright strict mode | Matches v1/Selenium semantics for existing XPath-heavy journals. Cost: ambiguous selectors are not flagged. |
+| **Strict selectors in scripts, first match in workflows** | First match everywhere (nauto 2) | An action on an ambiguous selector is usually a bug in a test, and the error lists the candidates (`AMBIGUOUS_LOCATOR`); workflows keep v1/Selenium semantics for existing XPath-heavy journals. `strict_selectors=False` restores first-match actions in scripts. |
 | **v1 importer kept** | Drop v1 support | Existing journals keep working; unsupported v1 constructs fail with migration hints. The bundled catalog was converted with it. |
 | **Dropped** | | The `rq-dashboard` container (a separate ops UI that would need its own hardening and testing against RQ 3 with JSON serialisation; the Tasks page, `GET /api/workers` and `rq info` cover it), wildcard CORS, the Flask debug server, v1's hard-coded "GET google.com" step after every task, the `setup.py` shell script and the geckodriver download. |
 

@@ -19,7 +19,7 @@ from pathlib import Path
 from types import ModuleType
 from typing import Any, Final
 
-from nauto.errors import ScriptError
+from nauto.core.errors import ScriptError
 from nauto.scripting.task import Task
 
 __all__ = ["LoadedScript", "choose_task", "find_tasks", "load_script"]
@@ -99,7 +99,7 @@ def load_script(
     Like ``python script.py``, the script's directory is put first on ``sys.path`` while
     it loads (``script_dir_first``), so it can import modules next to it; ``search_path``
     entries are appended after the standard library and installed packages.
-    Raises :class:`~nauto.errors.ScriptError` with the script's part of the traceback when
+    Raises :class:`~nauto.core.errors.ScriptError` with the script's part of the traceback when
     the script cannot be compiled or raises while loading.
     """
     file = Path(path).resolve()

@@ -8,9 +8,9 @@ from pathlib import Path
 import pytest
 
 import nauto
-from nauto.config import LOCAL_ARTIFACTS, local_config, wants_headless
-from nauto.errors import ScriptError, TaskFailedError
-from nauto.results import JobResult, RunReport, Status
+from nauto.core.config import LOCAL_ARTIFACTS, local_config, wants_headless
+from nauto.core.errors import ScriptError, TaskFailedError
+from nauto.core.results import JobResult, RunReport, Status
 from nauto.scripting.loader import choose_task, find_tasks, load_script
 
 

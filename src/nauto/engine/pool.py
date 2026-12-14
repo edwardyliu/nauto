@@ -22,12 +22,14 @@ import contextlib
 import logging
 from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass, field
-from typing import Generic
+from typing import Generic, TypeVar
 
-from nauto.engine.backend import BrowserT
-from nauto.errors import BrowserLaunchError
+from nauto.core.errors import BrowserLaunchError
+from nauto.drivers.base import BrowserHandle
 
-__all__ = ["BrowserPool", "Lease", "PoolStats"]
+__all__ = ["BrowserPool", "BrowserT", "Lease", "PoolStats"]
+
+BrowserT = TypeVar("BrowserT", bound=BrowserHandle)
 
 logger = logging.getLogger("nauto.pool")
 

@@ -28,7 +28,7 @@ from redis import Redis
 from redis.exceptions import RedisError
 from rq import get_current_job
 
-from nauto.engine.backend import Backend
+from nauto.drivers.base import Driver
 from nauto.engine.runner import Runner
 from nauto.server.catalog import Catalog
 from nauto.server.hosting import ScriptHost
@@ -153,7 +153,7 @@ def execute_plan(
     *,
     receipt: str | None = None,
     connection: Redis | None = None,
-    backend: Backend[Any] | None = None,
+    driver: Driver | None = None,
 ) -> dict[str, Any]:
     """Run the plan's jobs in parallel, publish progress, email the report (if a receipt
     was given) and return a summary."""
@@ -164,7 +164,7 @@ def execute_plan(
     package_logger.addHandler(handler)
     publisher.start(plan.jobs)
     try:
-        summary = _execute(plan, task_id, settings, receipt, publisher, backend)
+        summary = _execute(plan, task_id, settings, receipt, publisher, driver)
     except BaseException as exc:  # includes RQ's timeout exception; re-raised below
         publisher.finish("error", error=_describe(exc))
         raise
@@ -306,13 +306,13 @@ def _execute(
     settings: ServerSettings,
     receipt: str | None,
     publisher: TaskPublisher,
-    backend: Backend[Any] | None,
+    driver: Driver | None,
 ) -> dict[str, Any]:
     opened = datetime.now(UTC)
     _note(publisher, f"task started: {len(plan.jobs)} job(s)")
     with tempfile.TemporaryDirectory(prefix="nauto-task-") as scratch:
         runner = Runner(
-            runner_config(artifacts_dir=Path(scratch)), backend=backend, on_event=publisher.handle
+            runner_config(artifacts_dir=Path(scratch)), driver=driver, on_event=publisher.handle
         )
         report = asyncio.run(runner.run(plan.jobs))
         lines = plan.report(report)

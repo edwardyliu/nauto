@@ -8,10 +8,13 @@ from typing import Any
 
 import pytest
 
-from nauto.config import NetworkPolicy, RunnerConfig
-from nauto.engine.egress import EgressProxy
-from nauto.engine.network import NetworkGuard
-from nauto.engine.playwright_backend import PlaywrightBackend
+from nauto.core.config import NetworkPolicy, RunnerConfig
+from nauto.core.egress import EgressProxy
+from nauto.core.network import NetworkGuard
+from nauto.core.specs import BrowserSpec
+from nauto.drivers.playwright import PlaywrightDriver
+from nauto.engine.sessions import Browsers
+from tests.support import FakeDriver
 
 
 async def _origin(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
@@ -114,10 +117,38 @@ async def test_private_addresses_are_refused_after_resolution(
         await proxy.stop()
 
 
-def test_pods_launch_behind_the_proxy_only_when_filtering() -> None:
-    plain = PlaywrightBackend(RunnerConfig())
-    assert "proxy" not in plain.launch_options()
-    assert plain.launch_options()["chromium_sandbox"] is True
-    filtered = PlaywrightBackend(RunnerConfig(network=NetworkPolicy(block_private_networks=True)))
-    with pytest.raises(RuntimeError, match="not running"):
-        filtered.launch_options()  # the proxy starts with the backend
+def test_launch_arguments_route_everything_through_an_enforcing_proxy() -> None:
+    spec = BrowserSpec()
+    plain = PlaywrightDriver.launch_arguments(spec, RunnerConfig().launch_options())
+    assert "proxy" not in plain
+    assert plain["chromium_sandbox"] is True
+    egress = RunnerConfig().launch_options(egress_proxy="http://127.0.0.1:9")
+    chromium = PlaywrightDriver.launch_arguments(spec, egress)
+    assert chromium["proxy"] == {"server": "http://127.0.0.1:9", "bypass": "<-loopback>"}
+    assert "--disable-quic" in chromium["args"]
+    firefox = PlaywrightDriver.launch_arguments(BrowserSpec(browser="firefox"), egress)
+    assert firefox["firefox_user_prefs"]["network.proxy.allow_hijacking_localhost"] is True
+    assert "chromium_sandbox" not in firefox
+
+
+async def test_pods_launch_behind_the_proxy_only_when_filtering() -> None:
+    plain = FakeDriver()
+    browsers = Browsers(RunnerConfig(), plain)
+    await browsers.start()
+    try:
+        await browsers.launch()
+    finally:
+        await browsers.stop()
+    assert plain.launch_options[0].proxy is None
+
+    filtered = FakeDriver()
+    browsers = Browsers(RunnerConfig(network=NetworkPolicy(block_private_networks=True)), filtered)
+    await browsers.start()
+    try:
+        await browsers.launch()
+    finally:
+        await browsers.stop()
+    (options,) = filtered.launch_options
+    assert options.proxy is not None
+    assert options.proxy.enforce
+    assert options.proxy.server.startswith("http://127.0.0.1:")

@@ -24,8 +24,8 @@ Failure handling
 
 Observability
 -------------
-``on_event`` receives :class:`~nauto.events.RunEvent` objects as jobs progress (see
-:mod:`nauto.events`). With ``live_view_interval`` set, a frame task per job sends JPEG
+``on_event`` receives :class:`~nauto.core.events.RunEvent` objects as jobs progress (see
+:mod:`nauto.core.events`). With ``live_view_interval`` set, a frame task per job sends JPEG
 screenshots of the page as ``frame`` events, plus a final one before the context closes.
 """
 
@@ -40,19 +40,20 @@ from datetime import UTC, datetime
 from types import TracebackType
 from typing import Any, Final, Self
 
-from nauto.config import RunnerConfig
-from nauto.engine.artifacts import ArtifactStore
-from nauto.engine.backend import Backend, Session
-from nauto.engine.executor import Executor, JobState, WorkflowRecorder, describe_error
-from nauto.engine.network import NetworkGuard
+from nauto.core.artifacts import ArtifactStore
+from nauto.core.config import RunnerConfig
+from nauto.core.errors import BrowserCrashedError, BrowserLaunchError, describe_error
+from nauto.core.events import EventEmitter, EventHandler, JobEvents
+from nauto.core.network import NetworkGuard
+from nauto.core.redact import Redactor
+from nauto.core.results import JobResult, RunReport, Status, WorkflowResult
+from nauto.drivers.base import Driver
+from nauto.engine.executor import Executor, JobState, WorkflowRecorder
+from nauto.engine.jobs import Job, TaskRun
 from nauto.engine.pool import BrowserPool, Lease
-from nauto.engine.redact import Redactor
+from nauto.engine.sessions import Browsers, Session
 from nauto.engine.tasks import TaskExecutor, TaskRecorder
-from nauto.errors import BrowserCrashedError, BrowserLaunchError
-from nauto.events import EventEmitter, EventHandler, JobEvents
-from nauto.ir import Workflow
-from nauto.jobs import Job, TaskRun
-from nauto.results import JobResult, RunReport, Status, WorkflowResult
+from nauto.workflows.ir import Workflow
 
 __all__ = ["Runner"]
 
@@ -84,16 +85,12 @@ class Runner:
         self,
         config: RunnerConfig | None = None,
         *,
-        backend: Backend[Any] | None = None,
+        driver: Driver | None = None,
         on_event: EventHandler | None = None,
     ) -> None:
         self.config = config or RunnerConfig()
         self._events = EventEmitter(on_event)
-        if backend is None:
-            from nauto.engine.playwright_backend import PlaywrightBackend
-
-            backend = PlaywrightBackend(self.config)
-        self._backend: Backend[Any] = backend
+        self._browsers = Browsers(self.config, driver)
         guard = NetworkGuard(self.config.network)
         self._executor = Executor(self.config, guard)
         self._tasks = TaskExecutor(self.config, guard)
@@ -118,25 +115,25 @@ class Runner:
         return self._pool
 
     async def start(self) -> None:
-        """Start the browser backend. Pods themselves launch lazily."""
+        """Start the browser driver. Pods themselves launch lazily."""
         if self._pool is not None:
             return
-        await self._backend.start()
+        await self._browsers.start()
         self._pool = BrowserPool(
-            self._backend.launch,
+            self._browsers.launch,
             pods=self.config.pod_count,
             contexts_per_pod=self.config.contexts_per_pod,
             recycle_after=self.config.recycle_after,
         )
 
     async def close(self) -> None:
-        """Close every browser and stop the backend (idempotent)."""
+        """Close every browser and stop the driver (idempotent)."""
         pool, self._pool = self._pool, None
         try:
             if pool is not None:
                 await pool.close()
         finally:
-            await self._backend.stop()
+            await self._browsers.stop()
 
     # ------------------------------------------------------------ running
     async def run(self, jobs: Iterable[Job | Workflow], *, fail_fast: bool = False) -> RunReport:
@@ -328,7 +325,7 @@ class Runner:
                         recorders.append(recorder)
                         await self._executor.run_workflow(
                             run,
-                            session.driver,
+                            session,
                             state,
                             recorder,
                             job_variables=job_variables,
@@ -449,7 +446,7 @@ class Runner:
 
     async def _open_session(self, lease: Lease[Any], *, downloads: bool = False) -> Session:
         try:
-            return await self._backend.open_session(lease.browser, downloads=downloads)
+            return await self._browsers.open_session(lease.browser, downloads=downloads)
         except Exception as exc:
             lease.mark_unhealthy()
             raise BrowserCrashedError(

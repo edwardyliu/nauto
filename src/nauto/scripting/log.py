@@ -10,7 +10,7 @@ from __future__ import annotations
 import logging
 from typing import Final, Literal
 
-from nauto.automation.context import current
+from nauto.api.context import current
 
 __all__ = ["Log", "log"]
 

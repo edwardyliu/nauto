@@ -14,9 +14,9 @@ from rq.serializers import JSONSerializer
 from rq.timeouts import TimerDeathPenalty
 
 from nauto import Runner
-from nauto.errors import ConfigError
-from nauto.jobs import Run, WorkflowRun
-from nauto.results import JobResult, RunReport, Status, StepResult, WorkflowResult
+from nauto.core.errors import ConfigError
+from nauto.core.results import JobResult, RunReport, Status, StepResult, WorkflowResult
+from nauto.engine.jobs import Run, WorkflowRun
 from nauto.server import create_app, tasks
 from nauto.server.catalog import Catalog, CatalogCache
 from nauto.server.planning import ReportLine, plan_jobs, plan_scan
@@ -24,7 +24,7 @@ from nauto.server.report import build_csv, build_message, csv_safe
 from nauto.server.requests import TaskRequest
 from nauto.server.settings import ServerSettings, runner_config
 from nauto.server.store import task_store
-from tests.support import FakeBackend, FakeDriver
+from tests.support import FakeDriver
 
 
 def workflow_run(run: Run) -> WorkflowRun:
@@ -145,7 +145,7 @@ def test_execute_plan_runs_jobs_and_emails(monkeypatch: pytest.MonkeyPatch) -> N
         return True
 
     monkeypatch.setattr(tasks, "send", capture)
-    backend = FakeBackend(driver_factory=lambda: FakeDriver(values={}))
+    driver = FakeDriver(values={})
     connection = fakeredis.FakeRedis()
     task = request(
         {"orderId": "o-1"},
@@ -157,7 +157,7 @@ def test_execute_plan_runs_jobs_and_emails(monkeypatch: pytest.MonkeyPatch) -> N
         ServerSettings(),
         receipt=task.receipt,
         connection=connection,
-        backend=backend,
+        driver=driver,
     )
     assert summary["passed"] == 1
     assert summary["emailed"] is True
@@ -181,7 +181,7 @@ def test_tasks_without_receipt_are_not_emailed(monkeypatch: pytest.MonkeyPatch) 
         "t2",
         ServerSettings(),
         connection=fakeredis.FakeRedis(),
-        backend=FakeBackend(),
+        driver=FakeDriver(),
     )
     assert (summary["passed"], summary["emailed"]) == (1, False)
 
@@ -194,7 +194,7 @@ def test_api_queue_worker_round_trip(monkeypatch: pytest.MonkeyPatch, tmp_path: 
     client = app.test_client()
     monkeypatch.setattr(
         "nauto.server.tasks.Runner",
-        lambda config, **kwargs: Runner(config, **{**kwargs, "backend": FakeBackend()}),
+        lambda config, **kwargs: Runner(config, **{**kwargs, "driver": FakeDriver()}),
     )
     monkeypatch.setattr(tasks, "send", lambda message, smtp: False)
     response = client.post(

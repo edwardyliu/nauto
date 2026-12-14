@@ -10,11 +10,11 @@ from pathlib import Path
 import pytest
 
 import nauto
-from nauto.automation import _generate, sync
+from nauto.api import _generate, sync
 from nauto.cli import _parser
-from nauto.config import NetworkPolicy, RunnerConfig
-from nauto.ir import ACTIONS, ALIASES
+from nauto.core.config import NetworkPolicy, RunnerConfig
 from nauto.server.settings import ServerSettings, SmtpSettings
+from nauto.workflows.ir import ACTIONS, ALIASES
 
 ROOT = Path(__file__).resolve().parents[2]
 README = (ROOT / "README.md").read_text(encoding="utf-8")
@@ -106,7 +106,7 @@ def test_examples_only_use_api_that_exists(body: str) -> None:
 # ---------------------------------------------------------------- docs/SCRIPTING.md
 @pytest.mark.parametrize(("async_name", "sync_name"), list(_generate.CLASSES.items()))
 def test_the_guide_documents_every_method(async_name: str, sync_name: str) -> None:
-    from nauto.automation import aio
+    from nauto.api import aio
 
     names = [name for name, _ in _generate._members(getattr(aio, async_name))]
     if sync_name == "Page":

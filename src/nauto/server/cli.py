@@ -15,7 +15,7 @@ from rq.timeouts import TimerDeathPenalty
 from rq.worker import BaseWorker
 from waitress import serve as waitress_serve
 
-from nauto.errors import ConfigError
+from nauto.core.errors import ConfigError
 from nauto.server.app import create_app
 from nauto.server.settings import ServerSettings
 

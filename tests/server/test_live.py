@@ -20,12 +20,12 @@ from rq.serializers import JSONSerializer
 from rq.timeouts import TimerDeathPenalty
 
 from nauto import Job, Runner
-from nauto.events import RunEvent
+from nauto.core.events import RunEvent
 from nauto.server import create_app, tasks
 from nauto.server.catalog import Catalog, CatalogCache
 from nauto.server.settings import ServerSettings
 from nauto.server.store import TaskPublisher, TaskStore, task_log_handler, task_store
-from tests.support import FAKE_JPEG, FakeBackend, FakeDriver
+from tests.support import FAKE_JPEG, FakeDriver
 
 HELLO = json.dumps(
     {
@@ -92,7 +92,7 @@ def work(
         monkeypatch.setenv("NAUTO_SCRIPTS_DIR", str(scripts))
     monkeypatch.setattr(
         "nauto.server.tasks.Runner",
-        lambda config, **kwargs: Runner(config, **{**kwargs, "backend": FakeBackend(driver)}),
+        lambda config, **kwargs: Runner(config, **{**kwargs, "driver": driver()}),
     )
     monkeypatch.setattr(tasks, "send", lambda message, smtp: False)
     queue = Queue("nauto", connection=connection, serializer=JSONSerializer)

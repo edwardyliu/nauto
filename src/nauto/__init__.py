@@ -32,7 +32,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from importlib.metadata import PackageNotFoundError, version
 from typing import Any, NoReturn, overload
 
-from nauto.automation.aio import (
+from nauto.api.aio import (
     AsyncBrowser,
     AsyncElement,
     AsyncFrame,
@@ -40,16 +40,16 @@ from nauto.automation.aio import (
     Response,
     each,
 )
-from nauto.automation.standalone import async_browser, browser
-from nauto.automation.sync import Browser, Element, Frame, Page
-from nauto.config import NetworkPolicy, RunnerConfig
-from nauto.engine.runner import Runner
-from nauto.errors import (
+from nauto.api.sync import Browser, Element, Frame, Page
+from nauto.core.capabilities import Capabilities, Capability
+from nauto.core.config import NetworkPolicy, RunnerConfig
+from nauto.core.errors import (
     ActionError,
     BrowserCrashedError,
     BrowserLaunchError,
     CheckError,
     ConfigError,
+    ErrorCode,
     InputError,
     NautoError,
     ParseError,
@@ -59,17 +59,22 @@ from nauto.errors import (
     TaskFailedError,
     TemplateError,
     TimeoutError,
+    UnsupportedError,
 )
-from nauto.events import EventHandler, RunEvent
-from nauto.ir import ACTIONS, Step, Workflow
-from nauto.jobs import Job, TaskRun, WorkflowRun
-from nauto.parsers import Limits, load, load_rows, loads
-from nauto.results import Artifact, JobResult, RunReport, Status, StepResult, WorkflowResult
+from nauto.core.events import EventHandler, RunEvent
+from nauto.core.locators import Locator
+from nauto.core.results import Artifact, JobResult, RunReport, Status, StepResult, WorkflowResult
+from nauto.core.specs import BrowserSpec
+from nauto.engine.jobs import Job, TaskRun, WorkflowRun
+from nauto.engine.runner import Runner
+from nauto.engine.standalone import async_browser, browser
 from nauto.scripting.loader import load_script
 from nauto.scripting.local import ensure_no_running_loop, run_task
 from nauto.scripting.log import log
 from nauto.scripting.secrets import secret
 from nauto.scripting.task import Task, task
+from nauto.workflows.ir import ACTIONS, Step, Workflow
+from nauto.workflows.parsers import Limits, load, load_rows, loads
 
 __all__ = [
     "ACTIONS",
@@ -82,15 +87,20 @@ __all__ = [
     "Browser",
     "BrowserCrashedError",
     "BrowserLaunchError",
+    "BrowserSpec",
+    "Capabilities",
+    "Capability",
     "CheckError",
     "ConfigError",
     "Element",
+    "ErrorCode",
     "EventHandler",
     "Frame",
     "InputError",
     "Job",
     "JobResult",
     "Limits",
+    "Locator",
     "NautoError",
     "NetworkPolicy",
     "Page",
@@ -111,6 +121,7 @@ __all__ = [
     "TaskRun",
     "TemplateError",
     "TimeoutError",
+    "UnsupportedError",
     "Workflow",
     "WorkflowResult",
     "WorkflowRun",

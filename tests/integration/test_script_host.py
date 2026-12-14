@@ -9,7 +9,7 @@ from typing import Any
 
 import pytest
 
-from nauto.events import RunEvent
+from nauto.core.events import RunEvent
 from nauto.server.hosting import ScriptHost, ScriptHostError, host_environment
 from tests.integration.conftest import integration_config
 

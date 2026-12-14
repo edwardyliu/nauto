@@ -10,7 +10,7 @@ import asyncio
 import sys
 
 import nauto
-from nauto.ir import AssertText, Check, Click, Fill, Goto, SelectOption
+from nauto.workflows.ir import AssertText, Check, Click, Fill, Goto, SelectOption
 
 # A declarative workflow built in code (JSON, XML and CSV files compile to the same thing).
 SIGNUP = nauto.Workflow(

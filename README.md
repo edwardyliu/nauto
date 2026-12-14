@@ -215,9 +215,10 @@ if __name__ == "__main__":
     nauto.main()
 ```
 
-Most page methods take a [Playwright selector](https://playwright.dev/python/docs/locators)
-(CSS by default, or `text=...`, `role=...`, `xpath=...`) and act on the first match once it
-is ready. A taste of the rest:
+Most page methods take a selector (CSS by default, or `text=...`, `role=...`, `xpath=...`)
+and act on the element it matches once it is ready. Selectors are strict: an action fails
+with code `AMBIGUOUS_LOCATOR` when its selector matches several elements, unless you pick
+one (`page.find(".item").first`). A taste of the rest:
 
 ```python
 import nauto
@@ -573,6 +574,7 @@ or environment variables, read by the CLI, the workers and `RunnerConfig.from_en
 | `user_agent` | `NAUTO_USER_AGENT` | none | Override the user agent string. |
 | `ignore_https_errors` | `NAUTO_IGNORE_HTTPS_ERRORS` | `false` | Accept invalid TLS certificates (test environments only). |
 | `block_resources` | `NAUTO_BLOCK_RESOURCES` | none | Resource types to skip loading for speed: image, media, font, stylesheet. |
+| `strict_selectors` | `NAUTO_STRICT_SELECTORS` | `true` | Python scripts: fail when a selector given to an action matches several elements, instead of using the first (workflows always use the first match). |
 | `storage_state` | `NAUTO_STORAGE_STATE` | none | Start every context with cookies and local storage saved by `Browser.save_state()`. |
 | `artifacts_dir` | `NAUTO_ARTIFACTS_DIR` | none (local runs: `./nauto-artifacts`) | Where screenshots, downloads, snapshots and traces are written; none keeps them in memory. |
 | `screenshot_on_failure` | `NAUTO_SCREENSHOT_ON_FAILURE` | `true` | Capture a screenshot when a step or task fails. |
@@ -895,7 +897,7 @@ uv run ruff format && uv run ruff check    # format + lint
 uv run mypy                                # strict type checking (src and tests)
 uv run pytest                              # unit, server and integration tests
 uv run pytest tests/unit                   # fast tests, no browser needed
-uv run python -m nauto.automation._generate    # after changing nauto/automation/aio.py
+uv run python -m nauto.api._generate    # after changing nauto/api/aio.py
 
 cd client && npm ci && npm test && npm run build    # web UI
 ```
@@ -922,7 +924,7 @@ file now fails with that hint.
   `${@#}` and a few `WAIT` conditions have no equivalent and fail with a hint.
 - **Code:** `project.server.tasks.ina` (`Job`, `Task`, `Command`, `Driver`) is replaced by
   Python tasks (`nauto.task`, `nauto.Page`), or `nauto.Workflow` with the step classes in
-  `nauto.ir`, `nauto.Job` and `nauto.Runner`.
+  `nauto.workflows.ir`, `nauto.Job` and `nauto.Runner`.
 - **Running:** `python -m project.server` / `manage.py run_worker` become `nauto serve` /
   `nauto worker`; `nauto.sh` and the geckodriver download become `playwright install`.
 - **Behaviour changes:**

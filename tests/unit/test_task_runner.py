@@ -1,4 +1,4 @@
-"""Python tasks inside the runner, with the in-memory browser backend."""
+"""Python tasks inside the runner, with the in-memory fake driver."""
 
 from __future__ import annotations
 
@@ -10,9 +10,9 @@ import pytest
 
 import nauto
 from nauto import Job, Runner, RunnerConfig, RunReport, Status
-from nauto.events import RunEvent
-from nauto.jobs import TaskRun, WorkflowRun
-from tests.support import FakeBackend, FakeDriver, flow
+from nauto.core.events import RunEvent
+from nauto.engine.jobs import TaskRun, WorkflowRun
+from tests.support import FakeDriver, flow
 
 
 def config(**overrides: Any) -> RunnerConfig:
@@ -27,12 +27,12 @@ def config(**overrides: Any) -> RunnerConfig:
 async def run(
     jobs: list[Job],
     *,
-    backend: FakeBackend | None = None,
+    driver: FakeDriver | None = None,
     events: list[RunEvent] | None = None,
     **overrides: Any,
 ) -> RunReport:
     handler = events.append if events is not None else None
-    runner = Runner(config(**overrides), backend=backend or FakeBackend(), on_event=handler)
+    runner = Runner(config(**overrides), driver=driver or FakeDriver(), on_event=handler)
     return await runner.run(jobs)
 
 
@@ -100,14 +100,14 @@ async def test_exceptions_fail_the_job_with_the_scripts_traceback() -> None:
 
 
 async def test_failed_actions_mark_their_step() -> None:
-    backend = FakeBackend(driver_factory=lambda: FakeDriver(fail={"click": -1}))
-    report = await run([Job.of_task(buy, {"sku": "A1"})], backend=backend)
+    driver = FakeDriver(fail={"click": -1})
+    report = await run([Job.of_task(buy, {"sku": "A1"})], driver=driver)
     job = report.jobs[0]
     assert job.status is Status.FAILED
     last = job.workflows[0].steps[-1]
     assert (last.action, last.status) == ("click", Status.FAILED)
     assert job.error is not None
-    assert "click #buy: failed on purpose" in job.error
+    assert "click #buy: click failed on purpose" in job.error
 
 
 async def test_bad_inputs_fail_before_any_action() -> None:
@@ -194,9 +194,12 @@ async def test_a_workflow_and_a_task_can_share_one_session() -> None:
 
 
 async def test_task_sessions_accept_downloads_and_workflows_do_not() -> None:
-    backend = FakeBackend()
-    await run([Job.of_task(buy, {"sku": "A1"}), Job.of(flow("reload()"))], backend=backend)
-    assert sorted(session.downloads for session in backend.sessions) == [False, True]
+    driver = FakeDriver()
+    await run([Job.of_task(buy, {"sku": "A1"}), Job.of(flow("reload()"))], driver=driver)
+    assert sorted(context.options.accept_downloads for context in driver.contexts) == [
+        False,
+        True,
+    ]
 
 
 async def test_sync_wait_until_is_recorded_as_a_step() -> None:

@@ -9,8 +9,8 @@ from typing import Annotated, Any, Final
 
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, ValidationError, field_validator
 
-from nauto.config import RunnerConfig
-from nauto.errors import ConfigError
+from nauto.core.config import RunnerConfig
+from nauto.core.errors import ConfigError
 
 __all__ = ["ServerSettings", "SmtpSettings", "runner_config"]
 

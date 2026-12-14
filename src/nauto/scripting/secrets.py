@@ -13,8 +13,8 @@ import re
 import threading
 from typing import Final
 
-from nauto.automation.context import current
-from nauto.errors import ConfigError
+from nauto.api.context import current
+from nauto.core.errors import ConfigError
 
 __all__ = ["registered", "secret"]
 
@@ -44,7 +44,7 @@ def secret(name: str, default: str | None = None) -> str:
     """Return secret ``name`` and mask its value in everything nauto reports.
 
     Looks in the job's secrets, then the environment (``NAME``, then
-    ``NAUTO_SECRET_NAME``). Raises :class:`~nauto.errors.ConfigError` when it is not set
+    ``NAUTO_SECRET_NAME``). Raises :class:`~nauto.core.errors.ConfigError` when it is not set
     and there is no ``default``.
     """
     if not _NAME.fullmatch(name):

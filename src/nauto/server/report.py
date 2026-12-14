@@ -18,7 +18,7 @@ from email.message import EmailMessage
 from pathlib import Path
 from typing import Final
 
-from nauto.engine.artifacts import safe_name
+from nauto.core.artifacts import safe_name
 from nauto.server.planning import ReportLine
 
 __all__ = ["build_csv", "build_message", "csv_safe"]

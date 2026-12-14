@@ -8,8 +8,8 @@ from pathlib import Path
 import pytest
 
 import nauto
-from nauto import ir
-from nauto.errors import ParseError
+from nauto.core.errors import ParseError
+from nauto.workflows import ir
 
 FIXTURES = Path(__file__).resolve().parents[1] / "fixtures" / "legacy"
 
@@ -105,7 +105,7 @@ def test_waits() -> None:
 
 def test_literal_dollars_are_not_templates() -> None:
     workflow = legacy(["GET", "https://x.example/${literal}"], ["SEND_KEYS", {"argv": "$5"}])
-    rendered = nauto.template.render_step(workflow.steps[0], {})
+    rendered = nauto.workflows.template.render_step(workflow.steps[0], {})
     assert isinstance(rendered, ir.Goto)
     assert rendered.url == "https://x.example/${literal}"
 

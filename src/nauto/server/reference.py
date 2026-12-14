@@ -15,9 +15,9 @@ from typing import Any, Final
 from pydantic_core import to_jsonable_python
 
 import nauto
-from nauto.automation import sync
-from nauto.automation.bridge import SyncObject
-from nauto.ir import ACTIONS, ALIASES, templated_fields
+from nauto.api import sync
+from nauto.api.bridge import SyncObject
+from nauto.workflows.ir import ACTIONS, ALIASES, templated_fields
 
 __all__ = ["python_reference", "workflow_reference"]
 

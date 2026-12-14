@@ -6,11 +6,11 @@ import asyncio
 from collections.abc import Iterable, Mapping
 from typing import Any
 
-from nauto.config import RunnerConfig, local_config
+from nauto.core.config import RunnerConfig, local_config
+from nauto.core.events import EventHandler
+from nauto.core.results import RunReport
+from nauto.engine.jobs import Job
 from nauto.engine.runner import Runner
-from nauto.events import EventHandler
-from nauto.jobs import Job
-from nauto.results import RunReport
 from nauto.scripting.task import Task
 
 __all__ = ["ensure_no_running_loop", "run_task", "task_jobs"]

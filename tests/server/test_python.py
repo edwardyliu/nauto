@@ -15,8 +15,8 @@ from flask.testing import FlaskClient
 from rq import Queue
 from rq.serializers import JSONSerializer
 
-from nauto.errors import ConfigError
-from nauto.events import RunEvent
+from nauto.core.errors import ConfigError
+from nauto.core.events import RunEvent
 from nauto.server import app as app_module
 from nauto.server import cli as server_cli
 from nauto.server import hosting
@@ -319,7 +319,7 @@ def test_python_reference(client: FlaskClient) -> None:
     click = next(m for m in classes["Page"]["members"] if m["name"] == "click")
     assert click["signature"].startswith("(selector: str, *, button: MouseButton = 'left'")
     assert click["snippet"] == '"selector"'
-    assert "first element matching" in click["doc"]
+    assert "the element matching" in click["doc"]
     fill = next(m for m in classes["Page"]["members"] if m["name"] == "fill")
     assert fill["snippet"] == '"selector", "value"'
     url = next(m for m in classes["Page"]["members"] if m["name"] == "url")

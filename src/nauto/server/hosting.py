@@ -31,9 +31,9 @@ from typing import IO, Any, Final, cast, get_args
 
 from pydantic import ValidationError
 
-from nauto.engine.playwright_backend import scrubbed_environment
-from nauto.events import EventKind, RunEvent
-from nauto.results import RunReport
+from nauto.core.environment import scrubbed_environment
+from nauto.core.events import EventKind, RunEvent
+from nauto.core.results import RunReport
 
 __all__ = ["ScriptHost", "ScriptHostError", "host_command", "host_environment"]
 
