@@ -5,7 +5,8 @@ A :class:`BrowserSpec` is written as a short name, optionally with ``@driver``::
     chromium    chrome    chrome-beta    msedge (or edge)    firefox    webkit
     safari      firefox@webdriver        chrome@playwright
 
-or built in full (``BrowserSpec(browser="chromium", executable="/opt/brave/brave")``).
+``chromium:/opt/brave/brave`` (another browser of a family, by its executable), or built
+in full (``BrowserSpec(browser="chromium", executable="/opt/brave/brave")``).
 The ``playwright`` driver runs Chromium-based browsers (bundled Chromium, or installed
 Chrome and Edge through ``channel``), Playwright's Firefox build and WebKit.
 """
@@ -55,8 +56,13 @@ class BrowserSpec(BaseModel):
     @classmethod
     def parse(cls, text: str) -> BrowserSpec:
         """A spec from its short name: ``chrome``, ``firefox``, ``msedge@playwright`` ..."""
-        name, _, driver = text.strip().lower().partition("@")
-        name = _ALIASES.get(name, name)
+        body, _, driver = text.strip().partition("@")
+        family, colon, executable = body.partition(":")
+        if colon and family.lower() in ("chromium", "firefox", "webkit") and executable:
+            spec = cls(browser=family.lower(), executable=Path(executable))
+            return spec.model_copy(update={"driver": driver.strip().lower()}) if driver else spec
+        name = _ALIASES.get(body.lower(), body.lower())
+        driver = driver.lower()
         if not name:
             raise ConfigError(f"invalid browser {text!r}: no browser name")
         driver = driver.strip() or None  # type: ignore[assignment]

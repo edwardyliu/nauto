@@ -129,6 +129,8 @@ def test_documented_command_line_options_exist() -> None:
             known.update(action.option_strings)
             if isinstance(action, argparse._SubParsersAction):
                 parsers.extend(action.choices.values())
+    plugin = (ROOT / "src" / "nauto" / "testing" / "plugin.py").read_text(encoding="utf-8")
+    known.update(re.findall(r'addoption\(\s*"(--[a-z-]+)"', plugin))  # the pytest plugin's
     for text in (README, SCRIPTING):
         for flag in set(re.findall(r"(?<![\w-])--[a-z][a-z-]*[a-z]", text)):
             assert flag in known or flag in FOREIGN_FLAGS, f"{flag} is not a nauto option"

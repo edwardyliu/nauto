@@ -96,6 +96,8 @@ class JobResult(_Result):
     job_id: str
     name: str
     status: Status
+    browser: str | None = None
+    """The browser the job ran in (``chrome``, ``firefox`` ...)."""
     attempts: int = 1
     started_at: datetime
     finished_at: datetime

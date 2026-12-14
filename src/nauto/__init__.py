@@ -40,6 +40,7 @@ from nauto.api.aio import (
     Response,
     each,
 )
+from nauto.api.expect import expect
 from nauto.api.sync import Browser, Element, Frame, Page
 from nauto.core.capabilities import Capabilities, Capability
 from nauto.core.config import NetworkPolicy, RunnerConfig
@@ -129,6 +130,7 @@ __all__ = [
     "async_browser",
     "browser",
     "each",
+    "expect",
     "load",
     "load_rows",
     "load_script",
@@ -161,6 +163,7 @@ def run(
     secrets: Mapping[str, str] | None = None,
     config: RunnerConfig | None = None,
     on_event: EventHandler | None = None,
+    browsers: Sequence[BrowserSpec | str] | None = None,
     **settings: Any,
 ) -> RunReport: ...
 
@@ -173,6 +176,7 @@ def run(
     config: RunnerConfig | None = None,
     fail_fast: bool = False,
     on_event: EventHandler | None = None,
+    browsers: Sequence[BrowserSpec | str] | None = None,
 ) -> RunReport: ...
 
 
@@ -188,6 +192,7 @@ def run(
     secrets: Mapping[str, str] | None = None,
     config: RunnerConfig | None = None,
     on_event: EventHandler | None = None,
+    browsers: Sequence[BrowserSpec | str] | None = None,
     **settings: Any,
 ) -> RunReport:
     """Run a task (or workflows) locally, wait for everything and return the report.
@@ -205,6 +210,10 @@ def run(
     **Workflows or jobs** (from :func:`load`, :class:`Job`): run with ``config``
     (default :class:`RunnerConfig`, headless) as before.
 
+    ``browsers`` runs everything in each browser (``["chrome", "firefox", "webkit"]``);
+    results then say which browser each run used (``JobResult.browser``) and job names end
+    in ``@<browser>``.
+
     ``on_event`` receives live :class:`RunEvent` objects. Inside async code use
     :class:`Runner` instead.
     """
@@ -219,13 +228,19 @@ def run(
             secrets=secrets,
             config=config,
             on_event=on_event,
+            browsers=browsers,
             **settings,
         )
     if rows is not None or inputs is not None or settings:
         raise TypeError("rows, inputs and runner settings apply to tasks; pass config=")
     ensure_no_running_loop("nauto.run()")
     runner = Runner(config, on_event=on_event)
-    return asyncio.run(runner.run(target, fail_fast=fail_fast))
+    jobs: list[Job | Workflow] = list(target)
+    if browsers:
+        jobs = list(
+            Job.across([item if isinstance(item, Job) else Job.of(item) for item in jobs], browsers)
+        )
+    return asyncio.run(runner.run(jobs, fail_fast=fail_fast))
 
 
 def main(

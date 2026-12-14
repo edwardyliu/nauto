@@ -759,7 +759,12 @@ UI's **Reference** drawer.
 `wait_for`, `screenshot`, `text`, `html`, `attr`, `value`, `exists`, `is_visible`,
 `is_enabled`, `is_checked`, `box`, `evaluate`, `find`, `all`, `count`, `texts`,
 `extract`, `first`, `last`, `nth`, `filter`, `locator`, `assert_visible`,
-`assert_hidden`, `assert_text`, `assert_value`, `assert_checked`.
+`assert_hidden`, `assert_text`, `assert_value`, `assert_checked`, `assert_count`.
+
+**`nauto.expect(page_or_element)`**: the same checks as assertions that read like
+sentences (`expect(page.find("#result")).to_have_text("Done")`, `to_contain_text`,
+`to_be_visible`, `to_be_hidden`, `to_have_value`, `to_be_checked`, `to_have_count`;
+`expect(page).to_have_url(...)`, `to_have_title`, `to_contain_title`).
 
 **`Browser`** (`page.browser`): `page`, `pages`, `new_page`, `next_page`, `cookies`,
 `add_cookies`, `clear_cookies`, `save_state`, `set_headers`, `set_offline`,

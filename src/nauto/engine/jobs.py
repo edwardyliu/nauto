@@ -16,9 +16,10 @@ from __future__ import annotations
 import re
 import uuid
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any, Final
 
+from nauto.core.specs import BrowserSpec
 from nauto.scripting.task import Task
 from nauto.workflows.ir import Workflow
 
@@ -90,6 +91,8 @@ class Job:
     """Times a failed job is started again from scratch (a task's ``retries``)."""
     timeout: float | None = None
     """Seconds the job may take; overrides the runner's ``job_timeout`` when set."""
+    browser: BrowserSpec | None = None
+    """The browser to run in; ``None`` uses the runner's (``RunnerConfig.browser``)."""
 
     def __post_init__(self) -> None:
         if not self.runs:
@@ -109,6 +112,27 @@ class Job:
     @property
     def runs_tasks(self) -> bool:
         return any(isinstance(run, TaskRun) for run in self.runs)
+
+    def on(self, browser: BrowserSpec | str, *, suffix: bool = False) -> Job:
+        """This job, to run in ``browser`` (a spec or a name: ``"firefox"``), as a new
+        job; with ``suffix`` its name ends in ``@<browser>``."""
+        spec = BrowserSpec.parse(browser) if isinstance(browser, str) else browser
+        return replace(
+            self,
+            browser=spec,
+            id=uuid.uuid4().hex,
+            name=f"{self.label}@{spec.name}" if suffix else self.name,
+        )
+
+    @staticmethod
+    def across(jobs: Iterable[Job], browsers: Iterable[BrowserSpec | str]) -> list[Job]:
+        """Every job in every browser (the browser matrix). With more than one browser,
+        names end in ``@<browser>``: ``signup[2]@firefox``."""
+        specs = [BrowserSpec.parse(b) if isinstance(b, str) else b for b in browsers]
+        if not specs:
+            raise ValueError("across() needs at least one browser")
+        many = len(specs) > 1
+        return [job.on(spec, suffix=many) for job in jobs for spec in specs]
 
     @classmethod
     def of_task(

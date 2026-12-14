@@ -37,6 +37,36 @@ jobs:
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - run: uv run pytest
 
+  browsers:
+    # The example browser tests (examples/tests) in every browser engine, via the pytest
+    # plugin. The full suite above runs on Chromium.
+    name: browsers (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            install: uv run playwright install --with-deps chromium firefox webkit
+            browsers: --browser chromium --browser firefox --browser webkit
+          - os: windows-2025
+            install: echo "Chrome and Edge are preinstalled"
+            browsers: --browser chrome --browser msedge
+          - os: macos-15
+            install: uv run playwright install webkit
+            browsers: --browser webkit
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          python-version: "3.13"
+      - run: uv sync --locked --all-extras
+      - run: ${{ matrix.install }}
+      - name: Allow Chromium's user-namespace sandbox (Ubuntu 24.04 restricts it)
+        if: runner.os == 'Linux'
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - run: uv run pytest examples/tests ${{ matrix.browsers }} -rs --junitxml reports/browsers.xml
+
   ui:
     runs-on: ubuntu-24.04
     defaults:

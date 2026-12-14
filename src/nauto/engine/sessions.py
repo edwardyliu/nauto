@@ -81,9 +81,17 @@ class Session:
 class Browsers:
     """Launches pods with a driver and opens sessions in them."""
 
-    def __init__(self, config: RunnerConfig, driver: Driver | None = None) -> None:
+    def __init__(
+        self,
+        config: RunnerConfig,
+        driver: Driver | None = None,
+        *,
+        spec: BrowserSpec | None = None,
+        owns_driver: bool = True,
+    ) -> None:
         self.config = config
-        self.spec: BrowserSpec = config.spec
+        self.spec: BrowserSpec = spec if spec is not None else config.spec
+        self._owns_driver = owns_driver
         self.driver: Driver = driver if driver is not None else get_driver(self.spec.driver)
         self.capabilities = self.driver.capabilities(self.spec)
         # Host filtering is enforced by an egress proxy every pod is launched behind,
@@ -106,7 +114,8 @@ class Browsers:
 
     async def stop(self) -> None:
         try:
-            await self.driver.stop()
+            if self._owns_driver:
+                await self.driver.stop()
         finally:
             if self._proxy is not None:
                 await self._proxy.stop()

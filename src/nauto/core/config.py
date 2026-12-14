@@ -139,6 +139,9 @@ class RunnerConfig(BaseModel):
     """Resource types to skip loading for speed: image, media, font, stylesheet."""
     network: NetworkPolicy = Field(default_factory=NetworkPolicy)
     """URL restrictions applied to every page."""
+    base_url: str | None = None
+    """Relative URLs given to `goto` and `fetch` (`/login`) are resolved against this
+    (`http://localhost:8000`)."""
     strict_selectors: bool = True
     """Python scripts: fail when a selector given to an action (click, fill, text ...)
     matches several elements, instead of using the first (workflows always use the
@@ -178,6 +181,16 @@ class RunnerConfig(BaseModel):
     def _split_resources(cls, value: object) -> object:
         if isinstance(value, str):
             return frozenset(part.strip() for part in value.split(",") if part.strip())
+        return value
+
+    @field_validator("base_url")
+    @classmethod
+    def _check_base_url(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        parts = urlsplit(value)
+        if parts.scheme not in {"http", "https"} or not parts.hostname:
+            raise ValueError("expected an absolute http(s) URL such as http://localhost:8000")
         return value
 
     @field_validator("proxy")

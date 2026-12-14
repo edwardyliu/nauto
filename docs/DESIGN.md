@@ -94,6 +94,7 @@ nauto 3 reorganised the library around a driver port; see
 | Engine | `nauto.engine` | all of the above | Sessions, pool, runner, workflow and task executors, jobs, standalone sessions |
 | Scripting | `nauto.scripting` | core, API, engine | Tasks, input conversion, static analysis, script loading, `log`, `secret`, local runs, the script host |
 | Library API | `nauto` | all of the above | `task`, `Page`, `run`, `main`, `browser`, `load`, `Job`, `Runner`, `Locator`, results |
+| Testing | `nauto.testing` | library, pytest | The pytest plugin (registered as a `pytest11` entry point) |
 | Framework | `nauto.cli`, `nauto.client` | library | Command line, reports (JSON, JUnit), `nauto submit` |
 | Service | `nauto.server` (extra) | library, Flask, RQ, Redis | HTTP API, queue workers, script host driver, email reports, web UI |
 
@@ -121,6 +122,8 @@ an optional extra (`pip install 'nauto[server]'`).
 | `workflows/parsers/` | Limits, alias resolution, positional binding, JSON/XML/CSV readers, v1 importer, data rows |
 | `api/aio.py` | `AsyncBrowser`, `AsyncPage`, `AsyncFrame`, `AsyncElement`, `Response`, `each` |
 | `api/sync.py`, `api/_generate.py` | The synchronous classes, generated from `aio.py` |
+| `api/expect.py` | `nauto.expect`: web-first assertions over the `assert_*` methods |
+| `testing/plugin.py` | The pytest plugin: `page`/`browser` fixtures per `--browser`, marks, failure screenshots and traces |
 | `api/bridge.py` | `Bridge` (coroutines on the browser loop for other threads), `LoopThread` |
 | `api/context.py` | `RunContext`: step recording, error location, logs, artifacts, secrets, cancellation, strictness |
 | `engine/sessions.py` | `Browsers` (driver + egress proxy, pod launches) and `Session` (one context per job) |

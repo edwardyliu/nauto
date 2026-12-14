@@ -35,6 +35,7 @@ if __name__ == "__main__":
 - [Quick start](#quick-start)
 - [Installation](#installation)
 - [Writing scripts](#writing-scripts) (the full guide: [docs/SCRIPTING.md](docs/SCRIPTING.md))
+- [Browser tests with pytest](#browser-tests-with-pytest)
 - [Running scripts](#running-scripts): [locally](#on-your-machine) ·
   [on the job service](#on-the-job-service) · [from your code](#from-your-own-code)
 - [JSON, XML and CSV workflows](#json-xml-and-csv-workflows)
@@ -244,6 +245,30 @@ The guide, [docs/SCRIPTING.md](docs/SCRIPTING.md), covers inputs and type conver
 finding elements, every action, reading and extracting data, waits, checks and errors,
 tabs, dialogs, frames, files, the network, sessions, artifacts, logging, secrets,
 debugging and the full API reference.
+
+## Browser tests with pytest
+
+nauto ships a pytest plugin (it loads by itself). Ask for the `page` fixture and each test
+runs in every browser you name, each time in a fresh, isolated session:
+
+```python
+from nauto import Page, expect
+
+
+def test_sign_up(page: Page) -> None:
+    page.goto("/form.html")  # relative to --base-url
+    page.fill_form({"#name": "Ada", "#country": "gb", "#agree": True}, submit="#submit")
+    expect(page.find("#result")).to_contain_text("Welcome, Ada")
+```
+
+```bash
+pytest --browser chrome --browser msedge --browser firefox --base-url http://localhost:8000
+```
+
+Assertions from `nauto.expect` retry until they hold. Failed tests keep a screenshot (and,
+with `--nauto-trace retain-on-failure`, a trace) under `./nauto-artifacts`, named in the
+failure report and in JUnit properties. See [docs/TESTING.md](docs/TESTING.md) for the
+fixtures, options and marks; `examples/tests/` is a complete example.
 
 ## Running scripts
 
@@ -529,7 +554,7 @@ nauto worker             queue worker             (needs nauto[server])
 | `-j/--concurrency/--parallel N`, `--pods N`, `--contexts-per-pod N` | Parallelism |
 | `--retries N` | Re-run a job after a browser crash or launch failure |
 | `--timeout S`, `--navigation-timeout S`, `--job-timeout S` | Timeouts in seconds |
-| `--browser`, `--channel chrome`, `--headed`, `--headless`, `--slow-mo MS`, `--no-sandbox` | The browser |
+| `--browser NAME`, `--channel chrome`, `--headed`, `--headless`, `--slow-mo MS`, `--no-sandbox` | The browser: `chromium`, `chrome`, `msedge`, `firefox`, `webkit`; repeat `--browser` to run everything in each browser (results and JUnit say which) |
 | `--proxy URL`, `--storage-state FILE` | A proxy for browser traffic; start runs from a saved session |
 | `--allow-host P`, `--deny-host P`, `--block-private-networks`, `--block-resources image,font` | Network policy and speed |
 | `--artifacts DIR`, `--trace {off,on,retain-on-failure}` | Screenshots, downloads and traces (default `./nauto-artifacts`) |
@@ -574,6 +599,7 @@ or environment variables, read by the CLI, the workers and `RunnerConfig.from_en
 | `user_agent` | `NAUTO_USER_AGENT` | none | Override the user agent string. |
 | `ignore_https_errors` | `NAUTO_IGNORE_HTTPS_ERRORS` | `false` | Accept invalid TLS certificates (test environments only). |
 | `block_resources` | `NAUTO_BLOCK_RESOURCES` | none | Resource types to skip loading for speed: image, media, font, stylesheet. |
+| `base_url` | `NAUTO_BASE_URL` | none | Resolve relative URLs given to `goto` and `fetch` (`/login`) against this (`http://localhost:8000`). |
 | `strict_selectors` | `NAUTO_STRICT_SELECTORS` | `true` | Python scripts: fail when a selector given to an action matches several elements, instead of using the first (workflows always use the first match). |
 | `storage_state` | `NAUTO_STORAGE_STATE` | none | Start every context with cookies and local storage saved by `Browser.save_state()`. |
 | `artifacts_dir` | `NAUTO_ARTIFACTS_DIR` | none (local runs: `./nauto-artifacts`) | Where screenshots, downloads, snapshots and traces are written; none keeps them in memory. |

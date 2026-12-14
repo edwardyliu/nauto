@@ -34,6 +34,9 @@ server = [
 [project.scripts]
 nauto = "nauto.cli:main"
 
+[project.entry-points.pytest11]
+nauto = "nauto.testing.plugin"
+
 [dependency-groups]
 dev = [
     "fakeredis>=2.41.0",
@@ -113,6 +116,7 @@ select = [
 
 [tool.ruff.lint.per-file-ignores]
 "tests/**" = ["S101", "S104", "S105", "S106", "S108", "S310", "T20", "ASYNC240"]
+"examples/tests/**" = ["S101"]
 "src/nauto/cli.py" = ["T20"]
 "src/nauto/client.py" = ["T20"]
 # The automation API takes Playwright-style `timeout=` arguments (seconds) by design.

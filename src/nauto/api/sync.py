@@ -160,7 +160,8 @@ class Page(SyncPageExtras):
     ) -> None:
         """Open ``url`` and wait for it to load (``wait_until``: ``load``,
         ``domcontentloaded``, ``networkidle`` or ``commit``). The URL must be allowed by
-        the run's network policy.
+        the run's network policy. A relative URL (``/login``) is resolved against the
+        run's ``base_url``.
         """
         return self._bridge.run(self._impl.goto(url, wait_until=wait_until, timeout=timeout))
 
@@ -1467,3 +1468,7 @@ class Element(SyncObject[AsyncElement]):
     def assert_checked(self, checked: bool = True, *, timeout: float | None = None) -> None:
         """Fail unless the checkbox is checked (or unchecked with ``checked=False``)."""
         return self._bridge.run(self._impl.assert_checked(checked, timeout=timeout))
+
+    def assert_count(self, count: int, *, timeout: float | None = None) -> None:
+        """Fail unless this element's selector matches exactly ``count`` elements in time."""
+        return self._bridge.run(self._impl.assert_count(count, timeout=timeout))

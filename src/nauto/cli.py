@@ -39,6 +39,7 @@ from nauto.core.config import RunnerConfig, local_config
 from nauto.core.errors import ConfigError, InputError, NautoError, ParseError, ScriptError
 from nauto.core.events import RunEvent
 from nauto.core.results import JobResult, RunReport, Status
+from nauto.core.specs import BrowserSpec
 from nauto.engine.jobs import Job
 from nauto.engine.runner import Runner
 from nauto.logconfig import configure_logging
@@ -107,7 +108,15 @@ def _add_run_options(parser: argparse.ArgumentParser, *, script_only: bool = Fal
         "--fail-fast", action="store_true", help="stop starting jobs after a failure"
     )
     group = parser.add_argument_group("browser")
-    group.add_argument("--browser", choices=("chromium", "firefox", "webkit"))
+    group.add_argument(
+        "--browser",
+        action="append",
+        type=_browser,
+        default=[],
+        metavar="NAME",
+        help="chromium, chrome, msedge, firefox, webkit ...; repeat it to run everything in "
+        "each browser",
+    )
     group.add_argument("--channel", help="use an installed browser: chrome, msedge, ...")
     visibility = group.add_mutually_exclusive_group()
     visibility.add_argument("--headed", action="store_true", help="show the browser")
@@ -240,11 +249,35 @@ def _load_all(files: Sequence[Path], fmt: Format | None) -> list[Workflow]:
     return workflows
 
 
+def _browser(text: str) -> BrowserSpec:
+    try:
+        return BrowserSpec.parse(text)
+    except ConfigError as exc:
+        raise argparse.ArgumentTypeError(str(exc)) from None
+
+
+def _in_config(spec: BrowserSpec) -> bool:
+    """Whether ``RunnerConfig.browser``/``channel`` can say this browser."""
+    return spec.driver == "playwright" and spec.executable is None and spec.browser != "safari"
+
+
+def _matrix(jobs: list[Job], args: argparse.Namespace) -> list[Job]:
+    """Every job in every ``--browser`` (jobs name their browser when there are several)."""
+    specs: list[BrowserSpec] = args.browser
+    if len(specs) > 1 or (specs and not _in_config(specs[0])):
+        return Job.across(jobs, specs)
+    return jobs
+
+
+def _browsers(config: RunnerConfig, args: argparse.Namespace) -> str:
+    specs = args.browser or [config.spec]
+    return ", ".join(spec.name for spec in specs)
+
+
 def _config(args: argparse.Namespace) -> RunnerConfig:
     overrides: dict[str, Any] = {
         key: getattr(args, key)
         for key in (
-            "browser",
             "channel",
             "concurrency",
             "pods",
@@ -261,6 +294,9 @@ def _config(args: argparse.Namespace) -> RunnerConfig:
         )
         if getattr(args, key, None) is not None
     }
+    if len(args.browser) == 1 and _in_config(args.browser[0]):
+        (spec,) = args.browser
+        overrides["browser"], overrides["channel"] = spec.browser, spec.channel
     if args.headed:
         overrides["headless"] = False
     elif args.headless:
@@ -378,10 +414,13 @@ def write_junit(report: RunReport, path: Path) -> None:
         case = ET.SubElement(
             suite,
             "testcase",
-            classname=".".join(["nauto", *envs]),
+            classname=".".join(["nauto", *([job.browser] if job.browser else []), *envs]),
             name=job.name,
             time=f"{job.duration_ms / 1000:.3f}",
         )
+        if job.browser:
+            properties = ET.SubElement(case, "properties")
+            ET.SubElement(properties, "property", name="browser", value=job.browser)
         if job.status is Status.FAILED:
             reason = _failure_reason(job)
             failure = ET.SubElement(case, "failure", message=reason[:500])
@@ -428,10 +467,11 @@ def _run_task(task: Task[..., Any], args: argparse.Namespace) -> int:
     config = _config(args)
     rows = load_rows(args.data) if args.data else None
     jobs = task_jobs(task, rows, inputs=dict(args.var), secrets=_secrets(args.secret))
+    jobs = _matrix(jobs, args)
     console = _Console(verbose=args.verbose, quiet=args.quiet)
     if not args.quiet:
         runs = f"{len(jobs)} runs" if len(jobs) > 1 else "1 run"
-        print(f"nauto: {task.name} ({runs}, {config.channel or config.browser})")
+        print(f"nauto: {task.name} ({runs}, {_browsers(config, args)})")
     report = asyncio.run(Runner(config, on_event=console).run(jobs, fail_fast=args.fail_fast))
     _print_report(report, config, args.quiet, live=True)
     _write_reports(report, args)
@@ -452,6 +492,7 @@ def _cmd_run(args: argparse.Namespace) -> int:
     secrets = _secrets(args.secret)
     rows = load_rows(args.data) if args.data else [{}]
     jobs = Job.matrix(workflows, rows, chain=args.chain, variables=variables, secrets=secrets)
+    jobs = _matrix(jobs, args)
     console = _Console(verbose=args.verbose, quiet=args.quiet)
     report = asyncio.run(Runner(config, on_event=console).run(jobs, fail_fast=args.fail_fast))
     _print_report(report, config, args.quiet, live=True)

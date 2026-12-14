@@ -123,6 +123,7 @@ def test_junit(tmp_path: Path) -> None:
             JobResult(
                 job_id="b",
                 name="bad",
+                browser="firefox",
                 status=Status.FAILED,
                 started_at=now,
                 finished_at=now,
@@ -143,7 +144,10 @@ def test_junit(tmp_path: Path) -> None:
     assert suite.attrib["tests"] == "3"
     assert suite.attrib["failures"] == "1"
     cases = suite.findall("testcase")
-    assert cases[1].attrib["classname"] == "nauto.QA"
+    assert cases[1].attrib["classname"] == "nauto.firefox.QA"
+    assert [(p.get("name"), p.get("value")) for p in cases[1].iter("property")] == [
+        ("browser", "firefox")
+    ]
     failure = cases[1].find("failure")
     assert failure is not None
     assert failure.text == "bad step 2 click: <boom> & co"
@@ -156,3 +160,13 @@ def test_dump_workflow_is_minimal() -> None:
         "name": "w",
         "steps": [{"action": "click", "selector": "#a", "button": "right"}],
     }
+
+
+def test_browser_option() -> None:
+    one = _parser().parse_args(["run", "x.json", "--browser", "msedge"])
+    config = _config(one)
+    assert (config.browser, config.channel) == ("chromium", "msedge")
+    many = _parser().parse_args(["run", "x.json", "--browser", "chrome", "--browser", "webkit"])
+    assert [spec.name for spec in many.browser] == ["chrome", "webkit"]
+    with pytest.raises(SystemExit):
+        _parser().parse_args(["run", "x.json", "--browser", "netscape"])

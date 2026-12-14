@@ -29,6 +29,7 @@ import time
 from collections import deque
 from collections.abc import Awaitable, Callable, Coroutine, Iterator
 from typing import Any, Concatenate, Final, ParamSpec, Protocol, TypeVar
+from urllib.parse import urljoin, urlsplit
 
 from nauto.core.artifacts import ArtifactStore
 from nauto.core.config import RunnerConfig
@@ -159,6 +160,13 @@ class RunContext:
             index = self._index
             self._index += 1
             return index
+
+    def resolve_url(self, url: str) -> str:
+        """``url`` made absolute against the run's ``base_url`` (if it is relative)."""
+        base = self.config.base_url
+        if base is None or urlsplit(url).scheme:
+            return url
+        return urljoin(base, url)
 
     @staticmethod
     @contextlib.contextmanager

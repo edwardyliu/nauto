@@ -625,6 +625,11 @@ class AsyncElement:
         """Fail unless the checkbox is checked (or unchecked with ``checked=False``)."""
         await self._page.expect(self._target(), Checked(checked), timeout_ms=_ms(timeout))
 
+    @action()
+    async def assert_count(self, count: int, *, timeout: float | None = None) -> None:
+        """Fail unless this element's selector matches exactly ``count`` elements in time."""
+        await self._page.expect(self._locator, Count(count), timeout_ms=_ms(timeout))
+
     # ------------------------------------------------------------ internals
     async def _kind(self, timeout: float | None) -> str:
         kind = await self._page.evaluate_element(self._target(), _JS_KIND, timeout_ms=_ms(timeout))
@@ -1220,7 +1225,9 @@ class AsyncPage(_Scope):
     ) -> None:
         """Open ``url`` and wait for it to load (``wait_until``: ``load``,
         ``domcontentloaded``, ``networkidle`` or ``commit``). The URL must be allowed by
-        the run's network policy."""
+        the run's network policy. A relative URL (``/login``) is resolved against the
+        run's ``base_url``."""
+        url = self._ctx.resolve_url(url)
         await self._ctx.guard.check(url, navigation=True)
         await self._page.goto(url, wait_until=wait_until, timeout_ms=_ms(timeout))
 
@@ -1572,7 +1579,7 @@ class AsyncPage(_Scope):
             raise ValueError("fetch() takes json or data, not both")
         context = self._browser._context
         context.capabilities.require(Capability.HTTP_REQUESTS, "fetch()")
-        current, verb = url, method.upper()
+        current, verb = self._ctx.resolve_url(url), method.upper()
         for _ in range(MAX_REDIRECTS + 1):
             await self._ctx.guard.check(current, navigation=True)
             sent = dict(headers or {})

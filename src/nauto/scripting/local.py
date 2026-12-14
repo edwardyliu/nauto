@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from typing import Any
 
 from nauto.core.config import RunnerConfig, local_config
 from nauto.core.events import EventHandler
 from nauto.core.results import RunReport
+from nauto.core.specs import BrowserSpec
 from nauto.engine.jobs import Job
 from nauto.engine.runner import Runner
 from nauto.scripting.task import Task
@@ -59,10 +60,14 @@ def run_task(
     secrets: Mapping[str, str] | None = None,
     config: RunnerConfig | None = None,
     on_event: EventHandler | None = None,
+    browsers: Sequence[BrowserSpec | str] | None = None,
     **settings: Any,
 ) -> RunReport:
-    """Run ``task`` once per row and wait for every run (see :func:`nauto.run`)."""
+    """Run ``task`` once per row (and per browser) and wait for every run (see
+    :func:`nauto.run`)."""
     ensure_no_running_loop("nauto.run()")
     jobs = task_jobs(task, rows, inputs=inputs, secrets=secrets)
+    if browsers:
+        jobs = Job.across(jobs, browsers)
     resolved = local_config(base=config, headless=headless, concurrency=parallel, **settings)
     return asyncio.run(Runner(resolved, on_event=on_event).run(jobs, fail_fast=fail_fast))

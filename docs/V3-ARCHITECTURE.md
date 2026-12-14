@@ -1,7 +1,7 @@
 # nauto 3: audit, target architecture and implementation plan
 
-Status: **Phase 1 done** on `refactor/nauto-v3` (see [Phase 1](#phase-1-core-and-the-driver-port-internal-size-l)
-for what landed and how it differs from the plan); Phases 2 to 6 are proposals. This
+Status: **Phases 1 and 2 done** on `refactor/nauto-v3` (each phase says what landed and
+how it differs from the plan); Phases 3 to 6 are proposals. This
 document is the reference for the nauto 3 work; each phase updates it.
 
 - [1. Goals](#1-goals)
@@ -530,6 +530,42 @@ Deviations from the plan:
 - CI matrix: Linux (chromium, firefox, webkit), Windows (msedge, chrome), macOS (webkit).
 - **Done when:** the example suite runs on every installed browser from one `pytest`
   command, with per-browser reports.
+
+**Status: done.** What landed:
+
+- Jobs carry a browser (`Job.browser`, `job.on("firefox")`, `Job.across(jobs, browsers)`);
+  the runner keeps one pool per browser spec, started on first use and sharing one driver
+  per driver name. `JobResult.browser`, `Runner.pools()`, `nauto.run(..., browsers=[...])`
+  and a repeatable `--browser` in the CLI; JUnit test cases carry the browser in their
+  class name and a `browser` property.
+- `nauto.expect(page_or_element)`: retrying assertions for sync and async objects, over
+  the `assert_*` methods (plus the new `Element.assert_count`).
+- `RunnerConfig.base_url` (`NAUTO_BASE_URL`): relative URLs in `goto` and `fetch`.
+- `BrowserSpec` names: `chromium:/path/to/exe` runs another browser of a family by its
+  executable (Opera, Brave; best effort, unverified here).
+- `nauto.testing.plugin`, registered as a `pytest11` entry point: `page`, `browser`,
+  `browser_spec`, `base_url` and `nauto_config` fixtures; each test parametrised per
+  `--browser`; one browser per spec for the whole run and a fresh context per test;
+  `only_browsers`, `skip_browsers` and `requires(capability)` marks (skipping before any
+  launch); a screenshot of every tab on failure, named in the report and in JUnit
+  properties; traces with `--nauto-trace`; `--headed`, `--slow-mo`, `--base-url`,
+  `--nauto-artifacts`; launch problems fail setup with the install hint.
+- `examples/tests/` (7 tests over the demo site) and `docs/TESTING.md`.
+- CI: a `browsers` job runs the example suite on Linux (Chromium, Firefox, WebKit),
+  Windows (Chrome, Edge) and macOS (WebKit).
+- Verification: the example suite passes in Chrome and Edge here (14 runs); plugin tests
+  run hermetically on the fake driver (`--browser chromium@fake`) and end to end on Chrome.
+
+Deviations and limits:
+
+- No async fixtures (`async_page`): the plugin drives browsers from its own event loop
+  thread, and async tests would need pytest-asyncio's loop; async code can use
+  `nauto.async_browser()` meanwhile.
+- The full integration suite still runs on Chromium only; Firefox and WebKit are covered
+  by the example suite in CI, which has not run yet (Playwright's Firefox and WebKit are
+  not installed on this machine).
+- Unit tests of JavaScript code in browsers (Mocha/QUnit pages as pytest items) are not
+  done; they remain an optional follow-up.
 
 ### Phase 3: WebDriver driver (BiDi + Classic) and conformance (size L)
 

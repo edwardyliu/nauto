@@ -100,6 +100,11 @@ class BrowserPool(Generic[BrowserT]):
 
     # ------------------------------------------------------------ public API
     @property
+    def closed(self) -> bool:
+        """Whether :meth:`close` has been called."""
+        return self._closed
+
+    @property
     def active(self) -> int:
         """Leases currently held."""
         pods = [slot.pod for slot in self._slots if slot.pod] + list(self._retired)

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+from datetime import UTC, datetime
 
 import pytest
 
@@ -163,3 +164,50 @@ def test_sync_run_refuses_running_loop() -> None:
             nauto.run([flow("reload()")])
 
     asyncio.run(inner())
+
+
+async def test_jobs_run_in_their_own_browser() -> None:
+    driver = FakeDriver()
+    jobs = Job.across(
+        [Job.of(flow("reload()", "a")), Job.of(flow("reload()", "b"))], ["chrome", "firefox"]
+    )
+    assert [job.label for job in jobs] == ["a@chrome", "a@firefox", "b@chrome", "b@firefox"]
+    async with Runner(config(), driver=driver) as runner:
+        report = await runner.run([*jobs, Job.of(flow("reload()", "default"))])
+        pools = runner.pools()
+    assert report.ok
+    assert [job.browser for job in report.jobs] == [
+        "chrome",
+        "firefox",
+        "chrome",
+        "firefox",
+        "chromium",
+    ]
+    assert set(pools) == {"chromium", "chrome", "firefox"}, "one pool per browser"
+    assert {browser.spec.name for browser in driver.browsers} == {"chrome", "firefox", "chromium"}
+    assert driver.stopped
+
+
+def test_one_browser_keeps_job_names() -> None:
+    (job,) = Job.across([Job.of(flow("reload()", "a"))], ["webkit"])
+    assert (job.label, job.browser and job.browser.name) == ("a", "webkit")
+    with pytest.raises(ValueError, match="at least one browser"):
+        Job.across([job], [])
+
+
+def test_nauto_run_takes_browsers(monkeypatch: pytest.MonkeyPatch) -> None:
+    seen: list[Job] = []
+
+    async def fake_run(
+        self: Runner, jobs: list[Job], *, fail_fast: bool = False
+    ) -> nauto.RunReport:
+        seen.extend(jobs)
+        return nauto.RunReport(started_at=_now(), finished_at=_now(), duration_ms=0, jobs=())
+
+    monkeypatch.setattr(Runner, "run", fake_run)
+    nauto.run([flow("reload()", "a")], browsers=["chrome", "msedge"])
+    assert [job.label for job in seen] == ["a@chrome", "a@msedge"]
+
+
+def _now() -> datetime:
+    return datetime.now(UTC)
