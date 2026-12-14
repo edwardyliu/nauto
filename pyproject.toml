@@ -21,6 +21,7 @@ dependencies = [
     "defusedxml>=0.7.1",
     "playwright>=1.66.0",
     "pydantic>=2.14.4",
+    "websockets>=15",
 ]
 
 [project.optional-dependencies]

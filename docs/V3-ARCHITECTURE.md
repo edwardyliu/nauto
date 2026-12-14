@@ -1,7 +1,7 @@
 # nauto 3: audit, target architecture and implementation plan
 
-Status: **Phases 1 and 2 done** on `refactor/nauto-v3` (each phase says what landed and
-how it differs from the plan); Phases 3 to 6 are proposals. This
+Status: **Phases 1 to 3 done** on `refactor/nauto-v3` (each phase says what landed and
+how it differs from the plan); Phases 4 to 6 are proposals. This
 document is the reference for the nauto 3 work; each phase updates it.
 
 - [1. Goals](#1-goals)
@@ -582,6 +582,48 @@ Deviations and limits:
   docs.
 - **Done when:** the conformance suite passes on `firefox@webdriver` and
   `chrome@webdriver` locally, and on `safari` on a macOS CI runner.
+
+**Status: done.** What landed:
+
+- `nauto.drivers.webdriver`: an async WebDriver BiDi client (`connection.py`, over the
+  `websockets` package), launchers (`launch.py`) and the driver (`driver.py`).
+  `firefox@webdriver` starts the installed Firefox with a fresh profile and connects
+  to its own BiDi endpoint (no geckodriver); `chrome@webdriver`, `msedge@webdriver` and
+  `safari` start `chromedriver`, `msedgedriver` or `safaridriver` from `PATH` and ask for
+  a BiDi session. nauto never downloads drivers; missing ones fail with
+  `BROWSER_NOT_INSTALLED` and what to install.
+- `injected.js`: nauto's in-page engine in an isolated sandbox per frame: locator
+  resolution (CSS, XPath, text, role and accessible name, label, placeholder, test id,
+  `text=`/`role=`/`id=` engines, chains, `nth`, `has_text`, frames), actionability
+  (attached, visible, stable, enabled, editable, hit target), HTML5 drag simulation for
+  draggable elements. Python polls it and acts with `input.performActions`, so the
+  WebDriver driver auto-waits and reports `ELEMENT_NOT_FOUND`, `ELEMENT_NOT_ACTIONABLE`
+  and `AMBIGUOUS_LOCATOR` like the Playwright driver.
+- Isolation through BiDi user contexts; request interception, mocking and extra headers
+  through one network intercept; response capture; dialogs; init scripts; cookies;
+  screenshots, frames for live view and PDFs; egress-proxy preferences for Firefox and
+  flags for Chromium-based browsers.
+- `RunnerConfig.driver` (`NAUTO_DRIVER`), `safari` as a browser family; the pytest
+  plugin's `browsers(...)` mark; `nauto.drivers.capability_matrix()`.
+- `tests/conformance`: 14 tests over every behaviour above, run in each browser and
+  driver available (`NAUTO_CONFORMANCE_BROWSERS`). Here: Chrome (Playwright) and
+  Firefox 162 (WebDriver), 28 runs, all passing. The workflow action suite also passes
+  on `firefox@webdriver`.
+- `docs/BROWSERS.md` with the capability matrix (kept current by a test); a CI
+  `conformance` job for Linux (Chromium, Firefox, WebKit, Firefox and Chrome over
+  WebDriver), Windows (Chrome, Edge, and all three over WebDriver) and macOS (WebKit,
+  Safari).
+
+Deviations and limits:
+
+- No WebDriver Classic fallback: Safari is driven over BiDi only, with conservative
+  capabilities, and is unverified until the macOS CI job runs. `chrome@webdriver` and
+  `msedge@webdriver` are unverified here too (no drivers installed locally).
+- Not yet with the WebDriver driver: downloads, `fetch`, storage state, permissions,
+  geolocation, offline mode, traces, locale/timezone/user-agent emulation. They are
+  declared unsupported and fail clearly.
+- Remote grids by URL (Selenium Grid, cloud vendors) are not wired yet; the client and
+  the driver-server path are the building blocks.
 
 ### Phase 4: sessions, snapshot, recorder and the MCP server (size M)
 

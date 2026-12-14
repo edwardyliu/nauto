@@ -17,7 +17,8 @@ Run it in several browsers at once::
 
 * Each test runs once per ``--browser`` (test ids end in ``[chrome]``, ``[firefox]`` ...),
   in a fresh isolated session (cookies, storage) of a browser shared by the whole run.
-* Marks: ``@pytest.mark.only_browsers("chromium", "msedge")``,
+* Marks: ``@pytest.mark.browsers("chrome", "firefox@webdriver")`` (these browsers,
+  whatever ``--browser`` says), ``@pytest.mark.only_browsers("chromium", "msedge")``,
   ``@pytest.mark.skip_browsers("webkit")`` and ``@pytest.mark.requires("pdf")`` (a
   :class:`~nauto.Capability` the browser's driver must have).
 * When a test fails, a screenshot of every open page is saved under
@@ -63,6 +64,7 @@ from nauto.scripting.secrets import registered
 __all__ = ["BrowserTest", "NautoRuntime"]
 
 _MARKS: Final = {
+    "browsers": "browsers(*names): run these tests in these browsers, whatever --browser says",
     "only_browsers": "only_browsers(*names): run this test only in these browsers",
     "skip_browsers": "skip_browsers(*names): skip this test in these browsers",
     "requires": "requires(*capabilities): skip unless the browser driver has them (e.g. 'pdf')",
@@ -137,7 +139,14 @@ def _specs(config: pytest.Config) -> list[BrowserSpec]:
 
 def pytest_generate_tests(metafunc: pytest.Metafunc) -> None:
     if "browser_spec" in metafunc.fixturenames:
-        specs = _specs(metafunc.config)
+        mark = metafunc.definition.get_closest_marker("browsers")
+        if mark is not None:
+            try:
+                specs = list(dict.fromkeys(BrowserSpec.parse(str(name)) for name in mark.args))
+            except ConfigError as exc:
+                raise pytest.UsageError(f"@pytest.mark.browsers: {exc}") from None
+        else:
+            specs = _specs(metafunc.config)
         metafunc.parametrize(
             "browser_spec", specs, ids=[spec.name for spec in specs], scope="session"
         )

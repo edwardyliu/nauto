@@ -258,7 +258,7 @@ def _browser(text: str) -> BrowserSpec:
 
 def _in_config(spec: BrowserSpec) -> bool:
     """Whether ``RunnerConfig.browser``/``channel`` can say this browser."""
-    return spec.driver == "playwright" and spec.executable is None and spec.browser != "safari"
+    return spec.executable is None
 
 
 def _matrix(jobs: list[Job], args: argparse.Namespace) -> list[Job]:
@@ -297,6 +297,7 @@ def _config(args: argparse.Namespace) -> RunnerConfig:
     if len(args.browser) == 1 and _in_config(args.browser[0]):
         (spec,) = args.browser
         overrides["browser"], overrides["channel"] = spec.browser, spec.channel
+        overrides["driver"] = spec.driver
     if args.headed:
         overrides["headless"] = False
     elif args.headless:

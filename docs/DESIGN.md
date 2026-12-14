@@ -88,7 +88,7 @@ nauto 3 reorganised the library around a driver port; see
 | Layer | Package | Depends on | Purpose |
 |---|---|---|---|
 | Core | `nauto.core` | pydantic | Errors with codes, configuration and option groups, results, run events, locators, browser specs, capabilities, network policy and egress proxy, artifacts, redaction |
-| Drivers | `nauto.drivers` | core (+ the backend library) | The driver port (`drivers/base.py`) and its adapters: `playwright` (the only module importing Playwright) and `fake` (in memory) |
+| Drivers | `nauto.drivers` | core (+ the backend library) | The driver port (`drivers/base.py`) and its adapters: `playwright` (the only module importing Playwright), `webdriver` (WebDriver BiDi) and `fake` (in memory) |
 | Workflows | `nauto.workflows` | core, defusedxml | The typed step model (IR), `${var}` templates, JSON/XML/CSV parsers, the v1 importer |
 | API | `nauto.api` | core, the driver port | `AsyncPage` ... and the generated sync `Page` ..., run context, sync bridge |
 | Engine | `nauto.engine` | all of the above | Sessions, pool, runner, workflow and task executors, jobs, standalone sessions |
@@ -116,6 +116,7 @@ an optional extra (`pip install 'nauto[server]'`).
 | `core/artifacts.py`, `core/redact.py`, `core/environment.py` | Safe artifact files, secret redaction, the scrubbed browser environment |
 | `drivers/base.py` | The port: `Driver`, `BrowserHandle`, `ContextHandle`, `PageHandle`, conditions, events |
 | `drivers/playwright/` | Playwright adapter: launch arguments, contexts, pages, locator compilation, error translation with codes |
+| `drivers/webdriver/` | WebDriver BiDi driver: connection, launchers (Firefox directly; chromedriver, msedgedriver, safaridriver), the in-page engine (`injected.js`) and the handles |
 | `drivers/fake.py` | In-memory driver that records every call (unit tests, users' tests) |
 | `workflows/ir.py` | Step classes (`Goto`, `Click`, `DragAndDrop`, ...), `Workflow`, action registry and aliases, templated-field metadata |
 | `workflows/template.py` | Single-pass `${name}` substitution and per-step rendering with re-validation |

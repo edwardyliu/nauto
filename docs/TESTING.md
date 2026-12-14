@@ -46,6 +46,8 @@ selector that matches several elements is reported instead of silently using the
 | `firefox` | Playwright's Firefox build (`playwright install firefox`) |
 | `webkit` | Playwright's WebKit, Safari's engine on any OS (`playwright install webkit`) |
 | `chromium:/path/to/browser` | Another Chromium-based browser by its executable (best effort, e.g. Opera, Brave) |
+| `firefox@webdriver` | The installed Firefox, over WebDriver BiDi (no download, no geckodriver) |
+| `chrome@webdriver`, `msedge@webdriver`, `safari` | Through `chromedriver`, `msedgedriver` or `safaridriver` on `PATH` |
 
 Without `--browser`, tests use `NAUTO_BROWSER`/`NAUTO_CHANNEL`, or Chromium. Test ids end
 in the browser name (`test_sign_up[msedge]`), so `-k msedge` selects one browser. A

@@ -59,8 +59,9 @@ def test_unknown_browsers_list_the_known_ones() -> None:
 def test_driver_registry() -> None:
     assert isinstance(get_driver("playwright"), PlaywrightDriver)
     assert isinstance(get_driver("fake"), FakeDriver)
+    assert get_driver("webdriver").name == "webdriver"
     with pytest.raises(ConfigError) as planned:
-        get_driver("webdriver")
+        get_driver("remote")
     assert planned.value.hint is not None
     with pytest.raises(ConfigError, match="unknown driver 'nope'"):
         get_driver("nope")

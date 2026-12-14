@@ -32,7 +32,7 @@ __all__ = [
     "wants_headless",
 ]
 
-BrowserName = Literal["chromium", "firefox", "webkit"]
+BrowserName = Literal["chromium", "firefox", "webkit", "safari"]
 ResourceType = Literal["image", "media", "font", "stylesheet"]
 TraceMode = Literal["off", "on", "retain-on-failure"]
 
@@ -84,9 +84,12 @@ class RunnerConfig(BaseModel):
 
     # --- browser
     browser: BrowserName = "chromium"
-    """Browser engine: chromium, firefox or webkit."""
+    """Browser family: chromium, firefox, webkit, or safari (with the webdriver driver)."""
     channel: str | None = None
     """Installed Chromium-based browser to use instead of the bundled one: `chrome`, `msedge`."""
+    driver: Annotated[str, Field(pattern=r"^[a-z][a-z0-9_-]{0,31}$")] = "playwright"
+    """How browsers are driven: `playwright`, or `webdriver` (WebDriver BiDi: the installed
+    Firefox, or Chrome, Edge and Safari through their WebDriver servers)."""
     headless: bool = True
     """Run without a visible window."""
     chromium_sandbox: bool = True
@@ -205,6 +208,8 @@ class RunnerConfig(BaseModel):
 
     @model_validator(mode="after")
     def _check_channel(self) -> Self:
+        if self.browser == "safari" and self.driver == "playwright":
+            raise ValueError("safari needs driver='webdriver' (use 'webkit' with playwright)")
         if self.channel and self.browser != "chromium":
             raise ValueError("channel is only supported with browser='chromium'")
         if self.proxy and self.network.filters_requests:
@@ -235,7 +240,7 @@ class RunnerConfig(BaseModel):
     @property
     def spec(self) -> BrowserSpec:
         """The browser to run (``browser`` and ``channel``) as a :class:`BrowserSpec`."""
-        return BrowserSpec(browser=self.browser, channel=self.channel)
+        return BrowserSpec(browser=self.browser, channel=self.channel, driver=self.driver)
 
     def launch_options(self, *, egress_proxy: str | None = None) -> LaunchOptions:
         """How drivers launch browsers for this configuration. With ``egress_proxy`` (the

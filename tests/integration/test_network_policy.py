@@ -43,4 +43,6 @@ async def test_redirects_to_disallowed_hosts_are_blocked(site: str) -> None:
     )
     # The redirect hop is refused by the egress proxy, so the navigation itself fails.
     assert blocked.status is Status.FAILED
-    assert "net::ERR_" in failures(blocked)[0]
+    failed = blocked.workflows[0].failed_step
+    assert failed is not None
+    assert failed.code == "NAVIGATION_FAILED", failures(blocked)

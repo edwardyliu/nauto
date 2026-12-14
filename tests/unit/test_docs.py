@@ -149,3 +149,13 @@ def test_the_conversion_table_matches_the_code() -> None:
     }
     for word in ("`true`/`false`", "`yes`/`no`", "`on`/`off`", "`1`/`0`"):
         assert word in SCRIPTING
+
+
+def test_the_capability_matrix_is_current() -> None:
+    from nauto.drivers import capability_matrix
+
+    browsers = (ROOT / "docs" / "BROWSERS.md").read_text(encoding="utf-8")
+    section = browsers.split("<!-- capabilities -->\n", 1)[1].split("<!-- /capabilities -->")[0]
+    assert section == capability_matrix(), (
+        "run: python -c 'from nauto.drivers import capability_matrix; print(capability_matrix())'"
+    )

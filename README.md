@@ -554,7 +554,7 @@ nauto worker             queue worker             (needs nauto[server])
 | `-j/--concurrency/--parallel N`, `--pods N`, `--contexts-per-pod N` | Parallelism |
 | `--retries N` | Re-run a job after a browser crash or launch failure |
 | `--timeout S`, `--navigation-timeout S`, `--job-timeout S` | Timeouts in seconds |
-| `--browser NAME`, `--channel chrome`, `--headed`, `--headless`, `--slow-mo MS`, `--no-sandbox` | The browser: `chromium`, `chrome`, `msedge`, `firefox`, `webkit`; repeat `--browser` to run everything in each browser (results and JUnit say which) |
+| `--browser NAME`, `--channel chrome`, `--headed`, `--headless`, `--slow-mo MS`, `--no-sandbox` | The browser: `chromium`, `chrome`, `msedge`, `firefox`, `webkit`, `firefox@webdriver` (the installed Firefox), `safari` ([docs/BROWSERS.md](docs/BROWSERS.md)); repeat `--browser` to run everything in each browser (results and JUnit say which) |
 | `--proxy URL`, `--storage-state FILE` | A proxy for browser traffic; start runs from a saved session |
 | `--allow-host P`, `--deny-host P`, `--block-private-networks`, `--block-resources image,font` | Network policy and speed |
 | `--artifacts DIR`, `--trace {off,on,retain-on-failure}` | Screenshots, downloads and traces (default `./nauto-artifacts`) |
@@ -580,6 +580,7 @@ or environment variables, read by the CLI, the workers and `RunnerConfig.from_en
 |---|---|---|---|
 | `browser` | `NAUTO_BROWSER` | `chromium` | Browser engine: chromium, firefox or webkit. |
 | `channel` | `NAUTO_CHANNEL` | none | Installed Chromium-based browser to use instead of the bundled one: `chrome`, `msedge`. |
+| `driver` | `NAUTO_DRIVER` | `playwright` | How browsers are driven: `playwright`, or `webdriver` (WebDriver BiDi: the installed Firefox; Chrome, Edge and Safari through their WebDriver servers). See [docs/BROWSERS.md](docs/BROWSERS.md). |
 | `headless` | `NAUTO_HEADLESS` | `true` (local runs: visible when possible) | Run without a visible window. |
 | `chromium_sandbox` | `NAUTO_CHROMIUM_SANDBOX` | `true` | Keep Chromium's OS-level renderer sandbox on. Only disable inside an isolated container. |
 | `scrub_browser_env` | `NAUTO_SCRUB_BROWSER_ENV` | `true` | Launch browsers with a minimal environment so secrets in env vars do not reach them. |
