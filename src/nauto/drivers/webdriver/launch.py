@@ -58,7 +58,8 @@ class Launched:
     """A started browser: where to connect, and how to stop it."""
 
     url: str
-    process: asyncio.subprocess.Process
+    process: asyncio.subprocess.Process | None
+    """``None`` for a browser nauto attached to (it is never stopped)."""
     profile: Path | None = None
     server: str | None = None
     """The WebDriver server's URL and session (driver-started browsers)."""
@@ -69,7 +70,7 @@ class Launched:
         if self.server and self.session_id:
             with contextlib.suppress(Exception):
                 await asyncio.to_thread(_http, "DELETE", f"{self.server}/session/{self.session_id}")
-        if self.process.returncode is None:
+        if self.process is not None and self.process.returncode is None:
             with contextlib.suppress(ProcessLookupError):
                 self.process.terminate()
             try:

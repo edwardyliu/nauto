@@ -249,7 +249,7 @@
     if (el.tagName !== "SELECT") throw new Error("element is not a <select> element");
     const options = Array.from(el.options);
     const wanted = (option, index) =>
-      (values && values.includes(option.value)) ||
+      (values && (values.includes(option.value) || values.includes(norm(option.label || option.textContent)))) ||
       (labels && labels.includes(norm(option.label || option.textContent))) ||
       (indexes && indexes.includes(index));
     const chosen = options.filter(wanted);

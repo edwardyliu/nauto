@@ -224,6 +224,44 @@ def _parser() -> argparse.ArgumentParser:
     actions = commands.add_parser("actions", help="list workflow actions or describe one")
     actions.add_argument("name", nargs="?", metavar="ACTION")
 
+    mcp = commands.add_parser(
+        "mcp", help="run the MCP server: browser sessions as tools for AI agents (nauto[mcp])"
+    )
+    mcp.add_argument("--transport", choices=("stdio", "http"), default="stdio")
+    mcp.add_argument("--host", default="127.0.0.1", help="HTTP transport: address to listen on")
+    mcp.add_argument("--port", type=int, default=8931, help="HTTP transport: port")
+    mcp.add_argument(
+        "--token",
+        default=os.environ.get("NAUTO_MCP_TOKEN"),
+        help="HTTP transport: require 'Authorization: Bearer TOKEN' (default $NAUTO_MCP_TOKEN)",
+    )
+    mcp.add_argument("--browser", type=_browser, metavar="NAME", help="default browser")
+    mcp.add_argument("--headed", action="store_true", help="show the browser windows")
+    mcp.add_argument("--allow-code", action="store_true", help="enable run_script (Python)")
+    mcp.add_argument(
+        "--allow-evaluate", action="store_true", help="enable evaluate (page JavaScript)"
+    )
+    mcp.add_argument(
+        "--allow-path",
+        action="append",
+        type=Path,
+        default=[],
+        metavar="DIR",
+        help="a directory upload_file may read from; repeatable",
+    )
+    mcp.add_argument("--allow-host", action="append", default=[], metavar="PATTERN")
+    mcp.add_argument("--deny-host", action="append", default=[], metavar="PATTERN")
+    mcp.add_argument(
+        "--block-private-networks",
+        action="store_true",
+        help="keep pages away from private and local addresses",
+    )
+    mcp.add_argument("--max-sessions", type=int, default=8)
+    mcp.add_argument(
+        "--idle-timeout", type=float, default=900, metavar="S", help="close idle sessions"
+    )
+    mcp.add_argument("--artifacts", type=Path, metavar="DIR", help="where screenshots go")
+
     serve = commands.add_parser("serve", help="run the HTTP job service (needs nauto[server])")
     serve.add_argument("--host", default="127.0.0.1")
     serve.add_argument("--port", type=int, default=5000)
@@ -578,6 +616,35 @@ def _cmd_compile(args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
+def _cmd_mcp(args: argparse.Namespace) -> int:
+    try:
+        from nauto.mcp.server import ServerOptions, serve
+    except ImportError as exc:
+        raise ConfigError(
+            f"the MCP server needs the 'mcp' extra ({exc.name} is missing)",
+            hint="pip install 'nauto[mcp]'",
+        ) from None
+    from nauto.core.config import NetworkPolicy
+
+    options = ServerOptions(
+        browser=args.browser.name if args.browser else None,
+        headed=args.headed,
+        allow_code=args.allow_code,
+        allow_evaluate=args.allow_evaluate,
+        allow_paths=tuple(args.allow_path),
+        network=NetworkPolicy(
+            allow_hosts=tuple(args.allow_host),
+            deny_hosts=tuple(args.deny_host),
+            block_private_networks=args.block_private_networks,
+        ),
+        max_sessions=args.max_sessions,
+        idle_timeout=args.idle_timeout or None,
+        artifacts_dir=args.artifacts,
+    )
+    serve(options, transport=args.transport, host=args.host, port=args.port, token=args.token)
+    return EXIT_OK
+
+
 def _cmd_actions(args: argparse.Namespace) -> int:
     if args.name is None:
         width = max(len(name) for name in ACTIONS)
@@ -626,6 +693,7 @@ _COMMANDS: Final[dict[str, Callable[[argparse.Namespace], int]]] = {
     "submit": _cmd_submit,
     "compile": _cmd_compile,
     "actions": _cmd_actions,
+    "mcp": _cmd_mcp,
     "serve": _cmd_server,
     "worker": _cmd_server,
 }

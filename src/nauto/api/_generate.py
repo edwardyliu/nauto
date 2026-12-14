@@ -45,6 +45,7 @@ _IMPORTS: Final = {
     "Artifact": "nauto.core.results",
     "Capabilities": "nauto.core.capabilities",
     "Locator": "nauto.core.locators",
+    "ExportFormat": "nauto.api.recording",
 }
 _BUILTINS: Final = frozenset(
     {"str", "int", "float", "bool", "bytes", "None", "dict", "list", "tuple", "object", "re"}

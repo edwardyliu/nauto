@@ -38,20 +38,34 @@ from __future__ import annotations
 
 import asyncio
 import functools
+import inspect
 import json
 import re
 import time
 from collections.abc import Awaitable, Callable, Coroutine, Mapping, Sequence
 from dataclasses import dataclass, field
+from importlib import resources
 from pathlib import Path
 from typing import Any, Concatenate, Final, Literal, ParamSpec, TypeGuard, TypeVar, cast
 from urllib.parse import urljoin
 
 from nauto.api.context import RunContext, action, locate_error
+from nauto.api.recording import ElementArg, ExportFormat, RecordedAction, locator_code, render
 from nauto.core.capabilities import Capabilities, Capability
-from nauto.core.errors import ActionError, CheckError
+from nauto.core.errors import ActionError, CheckError, ConfigError
 from nauto.core.errors import TimeoutError as NautoTimeoutError
-from nauto.core.locators import Frame, Locator, Text
+from nauto.core.locators import (
+    Css,
+    Frame,
+    Label,
+    Locator,
+    Part,
+    Placeholder,
+    Ref,
+    Role,
+    TestId,
+    Text,
+)
 from nauto.core.matching import glob_match
 from nauto.core.results import Artifact
 from nauto.drivers.base import (
@@ -116,6 +130,10 @@ FormValue = str | int | float | bool | Path | Sequence[str]
 ``True``/``False`` for checkboxes and radio buttons, an option value (or a list of them)
 for ``<select>``, a path (or list of paths) for file inputs."""
 
+_SNAPSHOT_JS: Final = (
+    resources.files("nauto.api").joinpath("snapshot.js").read_text(encoding="utf-8")
+)
+_REF: Final = re.compile(r"^e[1-9][0-9]{0,8}$")
 MAX_CAPTURED: Final = 500
 """Responses kept per page by :meth:`AsyncPage.capture_responses`."""
 MAX_CAPTURED_BODY: Final = 10 * 1024 * 1024
@@ -226,8 +244,86 @@ def _rows_to_dicts(cells: list[list[str]]) -> list[dict[str, str]]:
     ]
 
 
+async def _recorded_kwargs(ctx: RunContext, kwargs: Mapping[str, Any]) -> dict[str, Any]:
+    names = list(kwargs)
+    values = await _recorded_args(ctx, tuple(kwargs.values()))
+    return dict(zip(names, values, strict=True))
+
+
+def _essential(
+    owner: object, method: str, args: tuple[Any, ...], kwargs: dict[str, Any]
+) -> tuple[tuple[Any, ...], dict[str, Any]]:
+    """The call without the arguments that equal their defaults (the sync API passes
+    every argument): required ones positionally, the others by keyword."""
+    function = getattr(type(owner), method, None)
+    if function is None:
+        return args, kwargs
+    signature = inspect.signature(function)
+    bound = signature.bind(owner, *args, **kwargs)
+    positional: list[Any] = []
+    keywords: dict[str, Any] = {}
+    for name, parameter in list(signature.parameters.items())[1:]:
+        if name not in bound.arguments:
+            continue
+        value = bound.arguments[name]
+        if parameter.kind is inspect.Parameter.VAR_POSITIONAL:
+            positional.extend(value)
+        elif parameter.default is inspect.Parameter.empty:
+            positional.append(value)
+        elif value != parameter.default and not (
+            isinstance(value, tuple | list) and not value and not parameter.default
+        ):
+            keywords[name] = value
+    return tuple(positional), keywords
+
+
 def _first(locator: Locator) -> Locator:
     return locator if locator.is_single else locator.first
+
+
+async def _durable(page: PageHandle, locator: Locator) -> Locator:
+    """``locator`` with snapshot refs replaced by locators that outlive the page."""
+    parts: list[Part] = []
+    for part in locator.parts:
+        if not isinstance(part, Ref):
+            parts.append(part)
+            continue
+        found = await page.evaluate(_SNAPSHOT_JS, {"op": "suggest", "ref": part.ref})
+        if not isinstance(found, dict):
+            raise ActionError(f"ref {part.ref} is not on the page any more")
+        kind, value = found.get("kind"), str(found.get("value", ""))
+        if kind == "role":
+            parts.append(Role(str(found["role"]), str(found["name"]), exact=True))
+        elif kind == "testid":
+            parts.append(TestId(value))
+        elif kind == "label":
+            parts.append(Label(value, exact=True))
+        elif kind == "placeholder":
+            parts.append(Placeholder(value, exact=True))
+        else:
+            parts.append(Css(value))
+    return Locator(tuple(parts))
+
+
+def _page_code(ctx: RunContext, page: PageHandle) -> tuple[str, int]:
+    """How exported code reaches ``page``: ``page`` for the first tab, else by index."""
+    browser = ctx.browser
+    handles = [p._page for p in browser.pages] if browser is not None else [page]
+    index = handles.index(page) if page in handles else 0
+    return ("page" if index == 0 else f"page.browser.pages[{index}]"), index
+
+
+async def _recorded_args(ctx: RunContext, args: tuple[Any, ...]) -> tuple[Any, ...]:
+    values: list[Any] = []
+    for arg in args:
+        if isinstance(arg, AsyncElement):
+            locator = await _durable(arg._page, arg._locator)
+            values.append(ElementArg(locator_code(locator, _page_code(ctx, arg._page)[0]), locator))
+        elif isinstance(arg, str):
+            values.append(ctx.redact(arg))
+        else:
+            values.append(arg)
+    return tuple(values)
 
 
 E = TypeVar("E", bound="AsyncElement")
@@ -274,6 +370,21 @@ class AsyncElement:
 
     def _step_label(self, args: tuple[Any, ...], kwargs: dict[str, Any]) -> str | None:
         return self._locator.describe()
+
+    async def _record(
+        self, method: str, args: tuple[Any, ...], kwargs: dict[str, Any]
+    ) -> RecordedAction:
+        page_code, index = _page_code(self._ctx, self._page)
+        locator = await _durable(self._page, self._locator)
+        args, kwargs = _essential(self, method, args, kwargs)
+        return RecordedAction(
+            locator_code(locator, page_code),
+            method,
+            await _recorded_args(self._ctx, args),
+            dict(await _recorded_kwargs(self._ctx, kwargs)),
+            locator=locator,
+            page=index,
+        )
 
     def _target(self) -> Locator:
         """What actions and single-value reads act on (strict, or the first match)."""
@@ -703,6 +814,21 @@ class _Scope:
     def _step_label(self, args: tuple[Any, ...], kwargs: dict[str, Any]) -> str | None:
         first = args[0] if args else kwargs.get("selector", kwargs.get("url"))
         return first if isinstance(first, str) else None
+
+    async def _record(
+        self, method: str, args: tuple[Any, ...], kwargs: dict[str, Any]
+    ) -> RecordedAction:
+        page_code, index = _page_code(self._ctx, self._page)
+        base = self._base()
+        args, kwargs = _essential(self, method, args, kwargs)
+        target = page_code if base is None else locator_code(base, page_code)
+        return RecordedAction(
+            target,
+            method,
+            await _recorded_args(self._ctx, args),
+            await _recorded_kwargs(self._ctx, kwargs),
+            page=index,
+        )
 
     def _element(self, selector: str | Locator) -> AsyncElement:
         return AsyncElement(self._page, self._locate(selector), self._ctx)
@@ -1217,6 +1343,30 @@ class AsyncPage(_Scope):
     async def content(self) -> str:
         """The page's full HTML as it is now."""
         return await self._page.content()
+
+    # ------------------------------------------------------------ snapshots
+    async def snapshot(self, *, max_lines: int = 2000) -> str:
+        """An outline of what a person can see and use on the page, one element per line,
+        each with a ref to act on it (``page.ref("e12").click()``)::
+
+            page: "Sign-up form"
+            url: http://localhost:8000/form.html
+            - heading "Sign-up form" [level=1] [ref=e1]
+            - textbox "Name" [ref=e3]: "Ada"
+            - checkbox "I agree to the terms" [ref=e8]
+            - button "Sign up" [ref=e9]
+
+        An element keeps its ref across snapshots while it stays on the page (refs are
+        stored in a ``data-nauto-ref`` attribute). Content inside ``<iframe>`` elements
+        is not included. Made for AI agents and debugging."""
+        text = await self._page.evaluate(_SNAPSHOT_JS, {"op": "snapshot", "maxLines": max_lines})
+        return str(text)
+
+    def ref(self, ref: str) -> AsyncElement:
+        """The element a snapshot labelled ``[ref=<ref>]``."""
+        if not _REF.match(ref):
+            raise ValueError(f"{ref!r} is not a snapshot ref (refs look like e12)")
+        return AsyncElement(self._page, Locator((Ref(ref),)), self._ctx)
 
     # ------------------------------------------------------------ navigation
     @action()
@@ -1745,6 +1895,7 @@ class AsyncBrowser:
         self._pages: dict[PageHandle, AsyncPage] = {}
         self._opened: asyncio.Queue[AsyncPage] = asyncio.Queue()
         self._expected = 0
+        ctx.browser = self
         for page in context.pages:
             self._wrap(page)
         context.on_page(self._on_page)
@@ -1759,8 +1910,20 @@ class AsyncBrowser:
     def _rebind(self, ctx: RunContext) -> None:
         """Record into ``ctx`` from now on (a later run in the same session)."""
         self._ctx = ctx
+        ctx.browser = self
         for page in self._pages.values():
             page._ctx = ctx
+
+    async def _record(
+        self, method: str, args: tuple[Any, ...], kwargs: dict[str, Any]
+    ) -> RecordedAction:
+        args, kwargs = _essential(self, method, args, kwargs)
+        return RecordedAction(
+            "page.browser",
+            method,
+            await _recorded_args(self._ctx, args),
+            await _recorded_kwargs(self._ctx, kwargs),
+        )
 
     def _wrap(self, page: PageHandle) -> AsyncPage:
         wrapped = self._pages.get(page)
@@ -1788,6 +1951,27 @@ class AsyncBrowser:
     def pages(self) -> list[AsyncPage]:
         """Every open page of the session, oldest first."""
         return [self._wrap(page) for page in self._context.pages if not page.is_closed()]
+
+    @property
+    def recording(self) -> bool:
+        """Whether this session records its actions (for :meth:`export`)."""
+        return self._ctx.recording is not None
+
+    def start_recording(self) -> None:
+        """Record every successful action from now on, for :meth:`export`."""
+        if self._ctx.recording is None:
+            self._ctx.recording = []
+
+    def export(self, format: ExportFormat = "python", *, name: str = "recorded") -> str:
+        """The actions recorded so far as a nauto task (``python``), a pytest test
+        (``pytest``) or a JSON workflow (``json``). Elements found by snapshot ref are
+        written with durable locators; secrets appear as ``***``."""
+        if self._ctx.recording is None:
+            raise ConfigError(
+                "this session does not record its actions",
+                hint="call browser.start_recording() first, or open it with record=True",
+            )
+        return render(list(self._ctx.recording), format, name)
 
     @property
     def capabilities(self) -> Capabilities:

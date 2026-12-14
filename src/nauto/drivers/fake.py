@@ -536,6 +536,7 @@ class FakeDriver:
         self.browsers: list[FakeBrowser] = []
         self.contexts: list[FakeContext] = []
         self.launch_options: list[LaunchOptions] = []
+        self.endpoints: list[str] = []
         self.open_contexts = 0
         self.peak_contexts = 0
         self.started = False
@@ -565,6 +566,10 @@ class FakeDriver:
         browser = FakeBrowser(self, len(self.browsers), spec)
         self.browsers.append(browser)
         return browser
+
+    async def connect(self, spec: BrowserSpec, endpoint: str) -> FakeBrowser:
+        self.endpoints.append(endpoint)
+        return await self.launch(spec, LaunchOptions())
 
     async def _record(self, call: Call) -> None:
         self.calls.append(call)

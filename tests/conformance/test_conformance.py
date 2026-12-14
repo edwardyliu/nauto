@@ -236,3 +236,28 @@ def test_screenshots(page: Page) -> None:
 def test_pdf(page: Page) -> None:
     page.goto("/index.html")
     assert page.pdf("home").read_bytes().startswith(b"%PDF")
+
+
+def test_snapshot_refs_and_export(browser: nauto.Browser) -> None:
+    browser.start_recording()
+    page = browser.page
+    page.goto("/form.html")
+    snapshot = page.snapshot()
+    assert 'heading "Sign-up form" [level=1]' in snapshot
+
+    def ref(label: str) -> str:
+        match = re.search(rf"{re.escape(label)}.*?\[ref=(e\d+)\]", snapshot)
+        assert match is not None, label
+        return match[1]
+
+    page.ref(ref('textbox "Name"')).fill("Ada")
+    page.ref(ref('combobox "Country"')).select("Japan")
+    page.ref(ref('checkbox "I agree to the terms"')).check()
+    page.ref(ref('button "Sign up"')).click()
+    expect(page.find("#result")).to_have_text("Welcome, Ada! (Japan)")
+    assert ref('textbox "Name"') in page.snapshot(), "refs survive new snapshots"
+    script = browser.export("python")
+    assert "page.get_by_role('textbox', name='Name', exact=True).fill('Ada')" in script
+    assert "ref=" not in script
+    workflow = browser.export("json")
+    assert '"action": "check"' in workflow

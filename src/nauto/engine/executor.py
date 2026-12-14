@@ -91,7 +91,7 @@ if TYPE_CHECKING:
     from nauto.api.aio import AsyncBrowser, AsyncPage
     from nauto.engine.sessions import Session
 
-__all__ = ["Executor", "JobState", "WorkflowRecorder", "describe_error"]
+__all__ = ["Executor", "JobState", "WorkflowRecorder", "describe_error", "perform_step"]
 
 logger = logging.getLogger("nauto.executor")
 script_logger = logging.getLogger("nauto.script")
@@ -363,7 +363,7 @@ class Executor:
         timeout = self._timeout(rendered)
         with RunContext.unrecorded():
             async with asyncio.timeout(timeout + _GRACE_SECONDS):
-                extracted = await _perform(rendered, browser.page, timeout)
+                extracted = await perform_step(rendered, browser.page, timeout)
         if isinstance(rendered, Extract):
             value = extracted or ""
             self._store(rendered.into, value, variables, state)
@@ -384,8 +384,9 @@ class Executor:
             logger.debug("failure screenshot skipped: %s", describe_error(exc))
 
 
-async def _perform(step: Step, page: AsyncPage, seconds: float) -> str | None:
-    """Perform one rendered browser step with the API; ``extract`` returns its value."""
+async def perform_step(step: Step, page: AsyncPage, seconds: float) -> str | None:
+    """Perform one rendered browser step with the API (``click`` -> ``page.click``);
+    ``extract`` returns its value."""
     t = seconds
     match step:
         # --- navigation

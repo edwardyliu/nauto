@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "nauto": {
+      "command": "nauto",
+      "args": ["mcp", "--browser", "chrome", "--block-private-networks"]
+    }
+  }
+}

@@ -752,6 +752,7 @@ UI's **Reference** drawer.
 | Artifacts | `screenshot`, `pdf`, `save_html`, `download` |
 | Network | `block`, `block_urls`, `mock`, `set_headers`, `fetch`, `capture_responses`, `responses`, `wait_for_response` |
 | Dialogs and tabs | `on_dialog`, `dialogs`, `browser`, `bring_to_front`, `close`, `is_closed` |
+| Snapshots | `snapshot` (an outline of the page with refs), `ref` (the element a snapshot labelled `[ref=e12]`) |
 
 **`Element`** (from `find`, `all`, `get_by_*`): `click`, `double_click`, `right_click`,
 `hover`, `fill`, `type`, `press`, `clear`, `check`, `uncheck`, `set_checked`, `select`,
@@ -769,7 +770,13 @@ sentences (`expect(page.find("#result")).to_have_text("Done")`, `to_contain_text
 **`Browser`** (`page.browser`): `page`, `pages`, `new_page`, `next_page`, `cookies`,
 `add_cookies`, `clear_cookies`, `save_state`, `set_headers`, `set_offline`,
 `grant_permissions`, `set_geolocation`, `add_init_script`, `capabilities` (what the
-browser driver can do: `nauto.Capability.PDF in page.browser.capabilities`).
+browser driver can do: `nauto.Capability.PDF in page.browser.capabilities`),
+`start_recording`, `recording` and `export` (the actions so far as a script, a pytest
+test or a JSON workflow; `nauto.browser(record=True)` records from the start).
+
+`nauto.connect("http://127.0.0.1:9222")` opens a session in a browser that is already
+running, and `nauto.SessionManager` keeps named sessions open between calls (see
+[MCP.md](MCP.md)).
 
 **`Response`** (from `fetch` and captures): `url`, `status`, `headers`, `body`, `method`,
 `ok`, `text()`, `json()`.

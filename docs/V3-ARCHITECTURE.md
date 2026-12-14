@@ -1,7 +1,7 @@
 # nauto 3: audit, target architecture and implementation plan
 
-Status: **Phases 1 to 3 done** on `refactor/nauto-v3` (each phase says what landed and
-how it differs from the plan); Phases 4 to 6 are proposals. This
+Status: **Phases 1 to 4 done** on `refactor/nauto-v3` (each phase says what landed and
+how it differs from the plan); Phases 5 and 6 are proposals. This
 document is the reference for the nauto 3 work; each phase updates it.
 
 - [1. Goals](#1-goals)
@@ -636,6 +636,41 @@ Deviations and limits:
 - **Done when:** an MCP client test drives the demo site through stdio (open, snapshot,
   fill the form by ref, verify, export a script), and the exported script passes when run
   with `nauto run`. A snapshot test pins the tool list and schemas.
+
+**Status: done.** What landed:
+
+- `page.snapshot()`: an outline of roles, names and states with stable refs, computed
+  by a page script (`api/snapshot.js`) so it works with every driver; refs live in a
+  `data-nauto-ref` attribute. `page.ref("e12")` and the `ref=` selector (a `Ref` locator
+  part both drivers compile).
+- Recording: with `record=True` (or `browser.start_recording()`) each successful
+  outermost action is kept with its arguments (secrets masked, defaults dropped); refs
+  are replaced by durable locators (role and name, test id, label, id, or a CSS path).
+  `browser.export("python" | "pytest" | "json")` (`api/recording.py`).
+- `nauto.SessionManager`: named, long-lived sessions with limits (`SESSION_LIMIT`,
+  `SESSION_EXISTS`, `SESSION_NOT_FOUND`) and idle timeouts. `Driver.connect()` and
+  `nauto.connect(endpoint)`: Playwright over CDP or a Playwright server, WebDriver over a
+  BiDi WebSocket; the browser keeps running afterwards.
+- `nauto mcp` (`nauto[mcp]`, MCP Python SDK 2.x): 26 tools (sessions, navigation,
+  snapshot, screenshot, text, extraction, interaction by ref or selector, dialogs,
+  waits, `expect`, `run_steps`, `export_script`, `validate_script`) plus `run_script` and
+  `evaluate` behind `--allow-code` and `--allow-evaluate`; tool annotations; nauto's
+  error JSON; untrusted-content markers; `--allow-path` for uploads; the network policy
+  per session; stdio, or streamable HTTP with a bearer token beyond loopback; three
+  reference resources; `docs/MCP.md` and `examples/agents/mcp.json`.
+- Tests: the tool list and its gates are pinned (fake driver); recorder code generation;
+  sessions; snapshot, refs and export in the conformance suite (Chrome and Firefox over
+  WebDriver); an MCP client over stdio fills the demo form by ref, checks it, exports a
+  script, and that script passes with `nauto run`.
+
+Deviations and limits:
+
+- Snapshots do not descend into `<iframe>` content yet, and the ref attribute is visible
+  to page scripts.
+- No console or network-log tools yet (the driver port has no console events).
+- `connect()` opens a fresh context in the running browser; it does not take over the
+  browser's existing tabs or signed-in profile.
+- Near-miss suggestions for `ELEMENT_NOT_FOUND` (section 3.6) are still to do.
 
 ### Phase 5: the cluster (size L)
 

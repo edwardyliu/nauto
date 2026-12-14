@@ -28,6 +28,7 @@ from nauto.api.aio import (
     WaitUntil,
 )
 from nauto.api.bridge import Bridge, SyncObject, SyncPageExtras, unwrap
+from nauto.api.recording import ExportFormat
 from nauto.core.capabilities import Capabilities
 from nauto.core.locators import Locator
 from nauto.core.results import Artifact
@@ -57,6 +58,22 @@ class Browser(SyncObject[AsyncBrowser]):
     def pages(self) -> list[Page]:
         """Every open page of the session, oldest first."""
         return [Page(item, self._bridge) for item in self._bridge.call(lambda: self._impl.pages)]
+
+    @property
+    def recording(self) -> bool:
+        """Whether this session records its actions (for :meth:`export`)."""
+        return self._bridge.call(lambda: self._impl.recording)
+
+    def start_recording(self) -> None:
+        """Record every successful action from now on, for :meth:`export`."""
+        return self._bridge.call(lambda: self._impl.start_recording())
+
+    def export(self, format: ExportFormat = "python", *, name: str = "recorded") -> str:
+        """The actions recorded so far as a nauto task (``python``), a pytest test
+        (``pytest``) or a JSON workflow (``json``). Elements found by snapshot ref are
+        written with durable locators; secrets appear as ``***``.
+        """
+        return self._bridge.call(lambda: self._impl.export(format, name=name))
 
     @property
     def capabilities(self) -> Capabilities:
@@ -154,6 +171,27 @@ class Page(SyncPageExtras):
     def content(self) -> str:
         """The page's full HTML as it is now."""
         return self._bridge.run(self._impl.content())
+
+    def snapshot(self, *, max_lines: int = 2000) -> str:
+        """An outline of what a person can see and use on the page, one element per line,
+        each with a ref to act on it (``page.ref("e12").click()``)::
+
+            page: "Sign-up form"
+            url: http://localhost:8000/form.html
+            - heading "Sign-up form" [level=1] [ref=e1]
+            - textbox "Name" [ref=e3]: "Ada"
+            - checkbox "I agree to the terms" [ref=e8]
+            - button "Sign up" [ref=e9]
+
+        An element keeps its ref across snapshots while it stays on the page (refs are
+        stored in a ``data-nauto-ref`` attribute). Content inside ``<iframe>`` elements
+        is not included. Made for AI agents and debugging.
+        """
+        return self._bridge.run(self._impl.snapshot(max_lines=max_lines))
+
+    def ref(self, ref: str) -> Element:
+        """The element a snapshot labelled ``[ref=<ref>]``."""
+        return Element(self._bridge.call(lambda: self._impl.ref(ref)), self._bridge)
 
     def goto(
         self, url: str, *, wait_until: WaitUntil = "load", timeout: float | None = None

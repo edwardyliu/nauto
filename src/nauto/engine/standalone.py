@@ -34,15 +34,24 @@ from nauto.drivers.base import BrowserHandle, Driver
 from nauto.engine.sessions import Browsers, Session
 from nauto.scripting.secrets import registered
 
-__all__ = ["async_browser", "browser"]
+__all__ = ["async_browser", "browser", "connect"]
 
 
 class _Session:
     """Starts a driver, a browser and one context; closes all of them."""
 
-    def __init__(self, config: RunnerConfig, driver: Driver | None = None) -> None:
+    def __init__(
+        self,
+        config: RunnerConfig,
+        driver: Driver | None = None,
+        *,
+        attach: str | None = None,
+        record: bool = False,
+    ) -> None:
         self.config = config
         self._browsers = Browsers(config, driver)
+        self._attach = attach
+        self._record = record
         self._handle: BrowserHandle | None = None
         self._session: Session | None = None
         self.context: RunContext | None = None
@@ -50,7 +59,10 @@ class _Session:
     async def start(self) -> AsyncBrowser:
         await self._browsers.start()
         try:
-            self._handle = await self._browsers.launch()
+            if self._attach is not None:
+                self._handle = await self._browsers.connect(self._attach)
+            else:
+                self._handle = await self._browsers.launch()
             self._session = await self._browsers.open_session(self._handle, downloads=True)
         except BaseException:
             await self.close(failed=True)
@@ -64,6 +76,8 @@ class _Session:
         for value in registered():
             context.add_secret(value)
         context.bind(asyncio.get_running_loop())
+        if self._record:
+            context.recording = []
         self.context = context
         return self._session.automation(context)
 
@@ -137,6 +151,8 @@ async def async_browser(
     artifacts_dir: str | Path | None = None,
     trace: TraceMode | None = None,
     config: RunnerConfig | None = None,
+    record: bool = False,
+    attach: str | None = None,
     **settings: Any,
 ) -> AsyncIterator[AsyncBrowser]:
     """Open a browser session for async code: ``async with nauto.async_browser() as b:``.
@@ -155,7 +171,9 @@ async def async_browser(
             artifacts_dir=artifacts_dir,
             trace=trace,
             settings=settings,
-        )
+        ),
+        attach=attach,
+        record=record,
     )
     opened = await session.start()
     context = session.context
@@ -184,6 +202,8 @@ def browser(
     artifacts_dir: str | Path | None = None,
     trace: TraceMode | None = None,
     config: RunnerConfig | None = None,
+    record: bool = False,
+    attach: str | None = None,
     **settings: Any,
 ) -> Iterator[Browser]:
     """Open a browser session (a fresh, isolated context with one page) and close it on
@@ -199,8 +219,10 @@ def browser(
     ``viewport`` is ``(width, height)`` or ``"1280x720"``, ``storage_state`` starts from a
     file saved with ``Browser.save_state()``, ``artifacts_dir`` (default
     ``./nauto-artifacts``) receives screenshots and downloads, and ``trace`` records a
-    Playwright trace. Any other :class:`~nauto.RunnerConfig` field can be passed by
-    keyword, or give a whole ``config``.
+    Playwright trace. ``record`` keeps every action for ``browser.export()`` (a script,
+    a test or a workflow); ``attach`` opens the session in a browser that is already
+    running (see :func:`connect`). Any other :class:`~nauto.RunnerConfig` field can be
+    passed by keyword, or give a whole ``config``.
     """
     loop = LoopThread()
     bridge = Bridge(loop.loop)
@@ -217,7 +239,9 @@ def browser(
                 artifacts_dir=artifacts_dir,
                 trace=trace,
                 settings=settings,
-            )
+            ),
+            attach=attach,
+            record=record,
         )
         opened = bridge.run(session.start())
         context = session.context
@@ -234,3 +258,31 @@ def browser(
             bridge.run(session.close(failed=failed))
     finally:
         loop.stop()
+
+
+def connect(
+    endpoint: str,
+    *,
+    browser: BrowserName = "chromium",
+    driver: str = "playwright",
+    record: bool = False,
+    **settings: Any,
+) -> contextlib.AbstractContextManager[Browser]:
+    """A session in a browser that is already running, closed (but the browser left
+    running) on exit::
+
+        # chrome --remote-debugging-port=9222
+        with nauto.connect("http://127.0.0.1:9222") as browser:
+            browser.page.goto("https://example.com")
+
+    Chromium-based browsers are reached over the DevTools protocol
+    (``http://host:port``), a Playwright server by its ``ws://`` URL, and with
+    ``driver="webdriver"`` any browser's WebDriver BiDi WebSocket. The session is a fresh,
+    isolated context: it does not see the browser's existing tabs or cookies.
+    """
+    return browser_session(
+        attach=endpoint, browser=browser, driver=driver, record=record, **settings
+    )
+
+
+browser_session = browser

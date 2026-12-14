@@ -36,6 +36,7 @@ if __name__ == "__main__":
 - [Installation](#installation)
 - [Writing scripts](#writing-scripts) (the full guide: [docs/SCRIPTING.md](docs/SCRIPTING.md))
 - [Browser tests with pytest](#browser-tests-with-pytest)
+- [AI agents (MCP)](#ai-agents-mcp)
 - [Running scripts](#running-scripts): [locally](#on-your-machine) ·
   [on the job service](#on-the-job-service) · [from your code](#from-your-own-code)
 - [JSON, XML and CSV workflows](#json-xml-and-csv-workflows)
@@ -269,6 +270,13 @@ Assertions from `nauto.expect` retry until they hold. Failed tests keep a screen
 with `--nauto-trace retain-on-failure`, a trace) under `./nauto-artifacts`, named in the
 failure report and in JUnit properties. See [docs/TESTING.md](docs/TESTING.md) for the
 fixtures, options and marks; `examples/tests/` is a complete example.
+
+## AI agents (MCP)
+
+`nauto mcp` (with `pip install "nauto[mcp]"`) lets AI agents drive browsers through the
+Model Context Protocol: open sessions, read pages as snapshots whose elements carry refs,
+act on them, check results with `expect`, and export what they did as a nauto script, a
+pytest test or a JSON workflow. See [docs/MCP.md](docs/MCP.md).
 
 ## Running scripts
 

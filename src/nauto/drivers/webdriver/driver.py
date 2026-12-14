@@ -32,6 +32,7 @@ from urllib.parse import urlsplit
 from nauto.core.capabilities import Capabilities, Capability
 from nauto.core.errors import (
     ActionError,
+    BrowserLaunchError,
     CheckError,
     ConfigError,
     ErrorCode,
@@ -48,6 +49,7 @@ from nauto.core.locators import (
     Nth,
     Part,
     Placeholder,
+    Ref,
     Role,
     TestId,
     Text,
@@ -191,6 +193,8 @@ def _js_part(part: Part) -> dict[str, Any]:
             return {"kind": "placeholder", "value": text, "exact": exact}
         case TestId(value=value):
             return {"kind": "attr", "name": "data-testid", "value": value}
+        case Ref(ref=ref):
+            return {"kind": "attr", "name": "data-nauto-ref", "value": ref}
         case HasText(text=text):
             return {"kind": "hastext", "value": text}
         case Nth(index=index):
@@ -1573,7 +1577,8 @@ class WebDriverBrowser:
 
     # --- the port
     def is_connected(self) -> bool:
-        return self._connection.is_open and self._launched.process.returncode is None
+        process = self._launched.process
+        return self._connection.is_open and (process is None or process.returncode is None)
 
     async def new_context(self, options: ContextOptions) -> WebDriverContext:
         unsupported = [
@@ -1602,7 +1607,8 @@ class WebDriverBrowser:
 
     async def close(self) -> None:
         try:
-            if self._connection.is_open and self._launched.server is None:
+            started = self._launched.process is not None and self._launched.server is None
+            if self._connection.is_open and started:
                 with contextlib.suppress(Exception):
                     await asyncio.wait_for(self._send("browser.close", {}), 5)
         finally:
@@ -1649,4 +1655,26 @@ class WebDriverDriver:
             await launched.stop()
             raise
         logger.info("launched %s pod (headless=%s)", spec.name, options.headless)
+        return browser
+
+    async def connect(self, spec: BrowserSpec, endpoint: str) -> WebDriverBrowser:
+        """Attach to a browser's WebDriver BiDi WebSocket (``ws://host:port/session``,
+        e.g. Firefox started with ``--remote-debugging-port``)."""
+        url = (
+            endpoint
+            if endpoint.rstrip("/").endswith("/session")
+            else endpoint.rstrip("/") + "/session"
+        )
+        try:
+            connection = await BidiConnection.connect(url)
+        except Exception as exc:  # noqa: BLE001 - any failure is a failed connection
+            raise BrowserLaunchError(f"could not connect to {endpoint}: {exc}") from None
+        await connection.send(
+            "session.new",
+            {"capabilities": {"alwaysMatch": {"unhandledPromptBehavior": {"default": "ignore"}}}},
+        )
+        browser = WebDriverBrowser(
+            Launched(url=url, process=None), connection, self.capabilities(spec)
+        )
+        await browser._start()
         return browser

@@ -15,6 +15,7 @@ locator:
 ``text=Sign in``, ``role=...``  other selector engines, passed to the driver as written
 ``a >> b``                      ``b`` inside the elements matched by ``a``
 ``nth=0``                       the first (``-1``: the last) element matched so far
+``ref=e12``                     the element a page snapshot labelled ``[ref=e12]``
 =============================  =============================================
 
 The ``get_by_*`` methods of pages build typed parts (:class:`Role`, :class:`Text`,
@@ -37,6 +38,7 @@ __all__ = [
     "Nth",
     "Part",
     "Placeholder",
+    "Ref",
     "Role",
     "TestId",
     "Text",
@@ -139,6 +141,16 @@ class TestId:
 
 
 @dataclass(frozen=True, slots=True)
+class Ref:
+    """The element a page snapshot labelled ``[ref=e12]`` (see ``AsyncPage.snapshot``)."""
+
+    ref: str
+
+    def describe(self) -> str:
+        return f"ref={self.ref}"
+
+
+@dataclass(frozen=True, slots=True)
 class HasText:
     """Keep only the elements matched so far whose text contains ``text``."""
 
@@ -167,7 +179,9 @@ class Frame:
         return "frame"
 
 
-Part = Css | XPath | Engine | Text | Role | Label | Placeholder | TestId | HasText | Nth | Frame
+Part = (
+    Css | XPath | Engine | Text | Role | Label | Placeholder | TestId | Ref | HasText | Nth | Frame
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -330,6 +344,8 @@ def _parse_chunk(chunk: str) -> Part:
         return Css(body)
     if name == "xpath":
         return XPath(body)
+    if name == "ref":
+        return Ref(body)
     if name == "nth":
         try:
             return Nth(int(body))

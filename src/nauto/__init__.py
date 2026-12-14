@@ -56,6 +56,7 @@ from nauto.core.errors import (
     ParseError,
     PolicyViolationError,
     ScriptError,
+    SessionError,
     TaskCancelledError,
     TaskFailedError,
     TemplateError,
@@ -67,8 +68,9 @@ from nauto.core.locators import Locator
 from nauto.core.results import Artifact, JobResult, RunReport, Status, StepResult, WorkflowResult
 from nauto.core.specs import BrowserSpec
 from nauto.engine.jobs import Job, TaskRun, WorkflowRun
+from nauto.engine.manager import ManagedSession, SessionManager
 from nauto.engine.runner import Runner
-from nauto.engine.standalone import async_browser, browser
+from nauto.engine.standalone import async_browser, browser, connect
 from nauto.scripting.loader import load_script
 from nauto.scripting.local import ensure_no_running_loop, run_task
 from nauto.scripting.log import log
@@ -102,6 +104,7 @@ __all__ = [
     "JobResult",
     "Limits",
     "Locator",
+    "ManagedSession",
     "NautoError",
     "NetworkPolicy",
     "Page",
@@ -113,6 +116,8 @@ __all__ = [
     "Runner",
     "RunnerConfig",
     "ScriptError",
+    "SessionError",
+    "SessionManager",
     "Status",
     "Step",
     "StepResult",
@@ -129,6 +134,7 @@ __all__ = [
     "__version__",
     "async_browser",
     "browser",
+    "connect",
     "each",
     "expect",
     "load",

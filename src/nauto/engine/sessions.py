@@ -131,6 +131,10 @@ class Browsers:
         except Exception as exc:
             raise BrowserLaunchError(f"could not launch {self.spec.name}: {exc}") from exc
 
+    async def connect(self, endpoint: str) -> BrowserHandle:
+        """Attach to a browser already running at ``endpoint``."""
+        return await self.driver.connect(self.spec, endpoint)
+
     async def open_session(self, browser: BrowserHandle, *, downloads: bool = False) -> Session:
         """A fresh isolated context with one page. ``downloads`` lets pages download
         files (Python tasks save them as artifacts); workflows never need it."""

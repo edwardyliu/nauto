@@ -125,6 +125,11 @@ class RunContext:
         self.steps: deque[StepResult] = deque(maxlen=MAX_RECORDED_STEPS)
         self.outputs: list[str] = []
         self.saved: list[Artifact] = saved if saved is not None else []
+        self.recording: list[Any] | None = None
+        """Recorded actions (:class:`~nauto.api.recording.RecordedAction`) when the run
+        records them, for exporting as a script; ``None`` when it does not."""
+        self.browser: Any = None
+        """The :class:`~nauto.api.aio.AsyncBrowser` using this context (set by it)."""
         """Artifacts saved by this run (a list shared with the job when given)."""
         self._loop: asyncio.AbstractEventLoop | None = None
         self._index = 0
@@ -388,6 +393,8 @@ class _Recorded(Protocol):
 
     def _step_label(self, args: tuple[Any, ...], kwargs: dict[str, Any]) -> str | None: ...
 
+    async def _record(self, method: str, args: tuple[Any, ...], kwargs: dict[str, Any]) -> Any: ...
+
 
 S = TypeVar("S", bound=_Recorded)
 
@@ -410,9 +417,17 @@ def action(
 
         @functools.wraps(method)
         async def wrapper(self: S, /, *args: P.args, **kwargs: P.kwargs) -> T:
-            return await self._ctx.step(
+            outermost = not _IN_STEP.get()
+            result = await self._ctx.step(
                 step_name, self._step_label(args, kwargs), method, self, *args, **kwargs
             )
+            recording = self._ctx.recording
+            if outermost and recording is not None:
+                try:
+                    recording.append(await self._record(step_name, args, kwargs))
+                except Exception as exc:  # noqa: BLE001 - recording never breaks a run
+                    logger.debug("could not record %s: %s", step_name, exc)
+            return result
 
         return wrapper
 

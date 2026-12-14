@@ -44,6 +44,7 @@ from nauto.core.locators import (
     Locator,
     Nth,
     Placeholder,
+    Ref,
     Role,
     TestId,
     Text,
@@ -135,6 +136,8 @@ def compile_locator(page: Page, locator: Locator) -> PlaywrightLocator:
                 current = current.get_by_placeholder(text, exact=exact)
             case TestId(value=value):
                 current = current.get_by_test_id(value)
+            case Ref(ref=ref):
+                current = current.locator(f'css=[data-nauto-ref="{ref}"]')
             case HasText(text=text):
                 current = _element_locator(current, part).filter(has_text=text)
             case Nth(index=index):
@@ -934,6 +937,31 @@ class PlaywrightDriver:
             options.headless,
             bool(options.proxy and options.proxy.enforce),
         )
+        return PlaywrightBrowser(browser, self.capabilities(spec))
+
+    async def connect(self, spec: BrowserSpec, endpoint: str) -> PlaywrightBrowser:
+        """Attach over the Chrome DevTools Protocol (Chromium-based browsers started with
+        ``--remote-debugging-port``) or to a Playwright server (``ws://``, any engine)."""
+        await self.start()
+        if self._playwright is None:  # pragma: no cover - start() sets it
+            raise RuntimeError("Playwright did not start")
+        browser_type = getattr(
+            self._playwright, spec.browser if spec.browser != "safari" else "webkit"
+        )
+        try:
+            cdp = spec.browser == "chromium" and not endpoint.startswith("ws://")
+            if cdp or "/devtools/" in endpoint:
+                browser = await browser_type.connect_over_cdp(endpoint)
+            else:
+                browser = await browser_type.connect(endpoint)
+        except PlaywrightError as exc:
+            raise BrowserLaunchError(
+                f"could not connect to {endpoint}: {str(exc).splitlines()[0]}",
+                hint="start the browser with --remote-debugging-port=9222 and pass "
+                "http://127.0.0.1:9222",
+            ) from None
+        # close() on a connected browser drops nauto's contexts and disconnects; the
+        # browser itself keeps running.
         return PlaywrightBrowser(browser, self.capabilities(spec))
 
 

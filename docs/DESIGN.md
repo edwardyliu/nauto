@@ -95,6 +95,7 @@ nauto 3 reorganised the library around a driver port; see
 | Scripting | `nauto.scripting` | core, API, engine | Tasks, input conversion, static analysis, script loading, `log`, `secret`, local runs, the script host |
 | Library API | `nauto` | all of the above | `task`, `Page`, `run`, `main`, `browser`, `load`, `Job`, `Runner`, `Locator`, results |
 | Testing | `nauto.testing` | library, pytest | The pytest plugin (registered as a `pytest11` entry point) |
+| Agents | `nauto.mcp` (extra) | library, the MCP SDK | The MCP server |
 | Framework | `nauto.cli`, `nauto.client` | library | Command line, reports (JSON, JUnit), `nauto submit` |
 | Service | `nauto.server` (extra) | library, Flask, RQ, Redis | HTTP API, queue workers, script host driver, email reports, web UI |
 
@@ -123,6 +124,9 @@ an optional extra (`pip install 'nauto[server]'`).
 | `workflows/parsers/` | Limits, alias resolution, positional binding, JSON/XML/CSV readers, v1 importer, data rows |
 | `api/aio.py` | `AsyncBrowser`, `AsyncPage`, `AsyncFrame`, `AsyncElement`, `Response`, `each` |
 | `api/sync.py`, `api/_generate.py` | The synchronous classes, generated from `aio.py` |
+| `api/snapshot.js`, `api/recording.py` | Page snapshots with refs; recorded actions and their export as scripts, tests and workflows |
+| `engine/manager.py` | `SessionManager`: named, long-lived sessions (agents, MCP) |
+| `mcp/server.py` | The MCP server (`nauto mcp`): tools, resources, safety gates, stdio and HTTP |
 | `api/expect.py` | `nauto.expect`: web-first assertions over the `assert_*` methods |
 | `testing/plugin.py` | The pytest plugin: `page`/`browser` fixtures per `--browser`, marks, failure screenshots and traces |
 | `api/bridge.py` | `Bridge` (coroutines on the browser loop for other threads), `LoopThread` |

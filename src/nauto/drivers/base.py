@@ -541,3 +541,9 @@ class Driver(Protocol):
     async def launch(self, spec: BrowserSpec, options: LaunchOptions) -> BrowserHandle:
         """Start a browser; :class:`~nauto.core.errors.BrowserLaunchError` on failure."""
         ...
+
+    async def connect(self, spec: BrowserSpec, endpoint: str) -> BrowserHandle:
+        """Attach to a browser that is already running at ``endpoint`` (a CDP or
+        Playwright URL, or a WebDriver BiDi WebSocket). Closing the handle disconnects
+        without stopping that browser."""
+        ...

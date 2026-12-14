@@ -36,6 +36,7 @@ __all__ = [
     "ParseError",
     "PolicyViolationError",
     "ScriptError",
+    "SessionError",
     "TaskCancelledError",
     "TaskFailedError",
     "TemplateError",
@@ -71,6 +72,9 @@ class ErrorCode:
     SCRIPT_ERROR: Final = "SCRIPT_ERROR"
     TASK_FAILED: Final = "TASK_FAILED"
     UNSUPPORTED: Final = "UNSUPPORTED"
+    SESSION_NOT_FOUND: Final = "SESSION_NOT_FOUND"
+    SESSION_LIMIT: Final = "SESSION_LIMIT"
+    SESSION_EXISTS: Final = "SESSION_EXISTS"
 
 
 class NautoError(Exception):
@@ -204,6 +208,13 @@ class UnsupportedError(NautoError):
     ``capability``, the ``driver`` and ``browser``."""
 
     default_code = ErrorCode.UNSUPPORTED
+
+
+class SessionError(NautoError):
+    """A browser session cannot be used: no such session (``SESSION_NOT_FOUND``), too
+    many are open (``SESSION_LIMIT``), or the name is taken (``SESSION_EXISTS``)."""
+
+    default_code = ErrorCode.SESSION_NOT_FOUND
 
 
 class ActionError(NautoError):
