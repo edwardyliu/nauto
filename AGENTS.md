@@ -17,6 +17,7 @@ uv run pytest                             # everything, including real browsers
 uv run python -m nauto.api._generate      # after changing src/nauto/api/aio.py
 uv run nauto docs --write                 # after changing the API, actions, errors, settings,
                                           # CLI options or MCP tools
+uv run --group docs sphinx-build -W docs docs/_build/html   # the documentation site
 cd client && npm ci && npm test && npm run build   # web UI
 ```
 
@@ -43,7 +44,8 @@ src/nauto/
   cli.py      the `nauto` command; client.py: `nauto submit`
   docgen.py   generated references; skills.py: `nauto skills`
 skills/       agent skills; skills/*/references/*.md are GENERATED
-docs/         user and design documentation
+docs/         user and design documentation, and the documentation site (Sphinx:
+              conf.py, api/ from the docstrings, reference/ filled in by docgen)
 examples/     runnable scripts, workflows, tests and the demo site (examples/site)
 tests/        unit/, cluster/, integration/, conformance/
 client/       web UI

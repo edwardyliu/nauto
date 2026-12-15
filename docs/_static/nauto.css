@@ -1,0 +1,4 @@
+/* Long signatures wrap instead of scrolling. */
+.sig { white-space: normal; }
+dl.py > dt { overflow-wrap: anywhere; }
+.sidebar-logo { max-width: 72px; }

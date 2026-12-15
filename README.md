@@ -53,6 +53,9 @@ if __name__ == "__main__":
 - [Development](#development)
 - [Migrating](#migrating) (the full guide: [docs/MIGRATING.md](docs/MIGRATING.md))
 
+The documentation site, with the full Python API reference, is at
+[edwardyliu.github.io/nauto](https://edwardyliu.github.io/nauto/).
+
 ## Features
 
 - **Plain Python.** Scripts are ordinary Python files: variables, loops, functions,

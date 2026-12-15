@@ -30,3 +30,6 @@ client/dist/
 .idea/
 .DS_Store
 Thumbs.db
+
+# Documentation site (sphinx-build docs docs/_build/html)
+docs/_build/
