@@ -1,3 +1,5 @@
+<p align="center"><img src="assets/brand/nauto-mark.svg" alt="" width="96"></p>
+
 # nauto
 
 **Browser automation and cross-browser testing in plain Python, from one script on your
