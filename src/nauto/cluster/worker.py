@@ -54,6 +54,7 @@ logger = logging.getLogger("nauto.worker")
 
 _HEARTBEAT: Final = 5.0
 _FLUSH: Final = 0.3
+_FINAL: Final = frozenset({"passed", "failed", "skipped"})  # job states events cannot change
 _MAX_VALUE: Final = 256 * 1024
 
 
@@ -113,6 +114,9 @@ class Worker:
         self._job_runs: dict[str, str] = {}
         self._states: dict[str, dict[str, Any]] = {}
         self._dirty: set[str] = set()
+        # One flush at a time: concurrent ones could store a job's state out of order
+        # (a stale "running" after "passed").
+        self._flushing = asyncio.Lock()
         self._events: dict[str, list[dict[str, Any]]] = {}
         self._frames: dict[tuple[str, str], bytes] = {}
         self._watched: dict[str, tuple[float, set[str]]] = {}
@@ -120,6 +124,7 @@ class Worker:
         self._tools: Any = None
         self._manager: Any = None
         self._stopping = asyncio.Event()
+        self._closing = asyncio.Event()  # set at shutdown: background loops end
         self._slot = asyncio.Event()
         self._loop: asyncio.AbstractEventLoop | None = None
         self._background: list[asyncio.Task[None]] = []
@@ -182,22 +187,33 @@ class Worker:
                     await self.store.unroute(session_id)
             with contextlib.suppress(Exception):
                 await self._manager.close_all()
-        for task in self._background:
-            task.cancel()
-        await asyncio.gather(*self._background, return_exceptions=True)
+        await self._stop_background()
         await self._runner.close()
         with contextlib.suppress(Exception):
             await self.store.leave(self.id)
         logger.warning("worker %s stopped", self.id)
 
+    async def _stop_background(self) -> None:
+        # Cancelling alone is not enough: a Redis client may swallow the cancellation
+        # (asyncio.wait_for may turn it into a TimeoutError, which the client retries). So the
+        # loops also watch _closing, and stragglers are cancelled again until they end.
+        self._closing.set()
+        pending = {task for task in self._background if not task.done()}
+        while pending:
+            for task in pending:
+                task.cancel()
+            _, pending = await asyncio.wait(pending, timeout=1)
+        await asyncio.gather(*self._background, return_exceptions=True)
+
     async def _every(self, seconds: float, action: Any) -> None:
-        while True:
+        while not self._closing.is_set():
             await asyncio.sleep(seconds)
             try:
                 await action()
             except asyncio.CancelledError:
                 raise
             except Exception as exc:  # noqa: BLE001 - background duties must keep going
+                _reraise_cancel(exc)
                 logger.warning(
                     "worker %s: %s failed: %s", self.id, getattr(action, "__name__", action), exc
                 )
@@ -217,6 +233,7 @@ class Worker:
             try:
                 deliveries = await self.store.claim(self.labels, self.id, count=free, block_ms=1000)
             except Exception as exc:  # noqa: BLE001 - Redis hiccup: wait and retry
+                _reraise_cancel(exc)
                 logger.warning("worker %s: claiming failed: %s", self.id, exc)
                 await asyncio.sleep(1)
                 continue
@@ -479,8 +496,8 @@ class Worker:
         if run_id is None:
             return
         state = self._states.get(event.job_id)
-        if state is None:
-            return
+        if state is None or state.get("status") in _FINAL:
+            return  # a late event must not turn a finished job back into a running one
         if event.kind == "frame":
             if event.frame:
                 self._frames[(run_id, event.job_id)] = event.frame
@@ -538,6 +555,10 @@ class Worker:
         )
 
     async def _flush(self) -> None:
+        async with self._flushing:
+            await self._flush_now()
+
+    async def _flush_now(self) -> None:
         events, self._events = self._events, {}
         dirty, self._dirty = self._dirty, set()
         frames, self._frames = self._frames, {}
@@ -545,10 +566,15 @@ class Worker:
             await self.store.add_events(run_id, batch)
         for job_id in dirty:
             state = self._states.get(job_id)
+            if state is None:
+                continue
+            # Decide on a copy: the job may finish while the write is awaited, and then its
+            # final state must stay for the next flush instead of being dropped unwritten.
+            written = dict(state)
             owner = self._job_runs.get(job_id)
-            if state is not None and owner is not None:
-                await self.store.update_job(owner, state)
-            if state is not None and state.get("status") in {"passed", "failed", "skipped"}:
+            if owner is not None:
+                await self.store.update_job(owner, written)
+            if written.get("status") in _FINAL:
                 self._states.pop(job_id, None)
         by_run: dict[str, list[str]] = {}
         for run_id, job_id in frames:
@@ -670,12 +696,13 @@ class Worker:
 
     async def _commands(self) -> None:
         cursor = "$"
-        while True:
+        while not self._closing.is_set():
             try:
                 commands, cursor = await self.store.commands(self.id, cursor, block_ms=1000)
             except asyncio.CancelledError:
                 raise
             except Exception as exc:  # noqa: BLE001 - keep listening
+                _reraise_cancel(exc)
                 logger.warning("worker %s: reading commands failed: %s", self.id, exc)
                 await asyncio.sleep(1)
                 continue
@@ -712,3 +739,14 @@ class Worker:
             await self.store.unroute(command.session)
             self._slot.set()
         await self.store.reply(command.request_id, result)
+
+
+def _reraise_cancel(exc: BaseException) -> None:
+    """Re-raise a cancellation that arrived disguised as another error.
+
+    Cancelling a task inside ``asyncio.wait_for`` (as Redis clients use) can surface as
+    ``TimeoutError``; a loop that retries on errors would then never stop.
+    """
+    task = asyncio.current_task()
+    if task is not None and task.cancelling():
+        raise asyncio.CancelledError from exc
