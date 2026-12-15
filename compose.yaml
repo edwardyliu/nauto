@@ -1,0 +1,118 @@
+# nauto job service: API + UI, browser workers and Redis.
+#
+#   cp .env.example .env      # then set NAUTO_REDIS_PASSWORD, NAUTO_API_TOKEN (and SMTP)
+#   docker compose up -d --build
+#   open http://127.0.0.1:5000
+#
+# Scale browser workers with:  docker compose up -d --scale worker=4
+
+name: nauto
+
+x-hardening: &hardening
+  init: true                      # reap zombie processes (browsers spawn many)
+  read_only: true                 # immutable root filesystem
+  tmpfs:
+    - /tmp
+  cap_drop: [ALL]
+  security_opt:
+    - no-new-privileges:true
+  restart: unless-stopped
+
+x-nauto-env: &nauto-env
+  NAUTO_LOG_LEVEL: ${NAUTO_LOG_LEVEL:-info}
+  NAUTO_REDIS_URL: redis://:${NAUTO_REDIS_PASSWORD:?set NAUTO_REDIS_PASSWORD in .env}@redis:6379/0
+  NAUTO_SMTP_HOST: ${NAUTO_SMTP_HOST:-}
+  NAUTO_SMTP_PORT: ${NAUTO_SMTP_PORT:-587}
+  NAUTO_SMTP_USERNAME: ${NAUTO_SMTP_USERNAME:-}
+  NAUTO_SMTP_PASSWORD: ${NAUTO_SMTP_PASSWORD:-}
+  NAUTO_SMTP_STARTTLS: ${NAUTO_SMTP_STARTTLS:-true}
+  NAUTO_SMTP_SSL: ${NAUTO_SMTP_SSL:-false}
+  NAUTO_SMTP_SENDER: ${NAUTO_SMTP_SENDER:-nauto@localhost}
+  NAUTO_ALLOWED_RECIPIENT_DOMAINS: ${NAUTO_ALLOWED_RECIPIENT_DOMAINS:-}
+  # Scripts created in the web UI (unset it in both services for a read-only catalog).
+  NAUTO_SCRIPTS_DIR: /scripts
+
+services:
+  redis:
+    <<: *hardening
+    image: redis:8-alpine
+    # The password is read from stdin so it never appears in process arguments.
+    command:
+      - sh
+      - -c
+      - printf 'requirepass %s\n' "$$REDIS_PASSWORD" | exec redis-server - --save "" --appendonly no
+    tmpfs:
+      - /data
+    networks: [backend]
+    healthcheck:
+      test: ["CMD-SHELL", "REDISCLI_AUTH=\"$$REDIS_PASSWORD\" redis-cli ping | grep -q PONG"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+    environment:
+      REDIS_PASSWORD: ${NAUTO_REDIS_PASSWORD:?set NAUTO_REDIS_PASSWORD in .env}
+
+  api:
+    <<: *hardening
+    build: .
+    image: nauto:2
+    command: ["serve", "--host", "0.0.0.0", "--port", "5000"]
+    ports:
+      - "127.0.0.1:5000:5000"     # loopback only; put TLS in front to expose it
+    environment:
+      <<: *nauto-env
+      NAUTO_TRUSTED_HOSTS: ${NAUTO_TRUSTED_HOSTS:-localhost,127.0.0.1}
+      # Scripts are code: the API (and the web UI) require this token. Workers never see it.
+      NAUTO_API_TOKEN: ${NAUTO_API_TOKEN:?set NAUTO_API_TOKEN in .env}
+    volumes:
+      - scripts:/scripts          # the API writes scripts; workers only read them
+    depends_on:
+      redis:
+        condition: service_healthy
+    networks: [frontend, backend]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:5000/api/health', timeout=3)"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+
+  worker:
+    <<: *hardening
+    image: nauto:2
+    command: ["worker"]
+    environment:
+      <<: *nauto-env
+      NAUTO_CONCURRENCY: ${NAUTO_CONCURRENCY:-4}
+      NAUTO_JOB_TIMEOUT: ${NAUTO_JOB_TIMEOUT:-600}
+      # Users supply URLs, so pages may not reach private networks (Redis, cloud
+      # metadata, ...). Every browser connection goes through nauto's egress proxy.
+      # Only set this to false if workers must test sites on private networks.
+      NAUTO_NETWORK__BLOCK_PRIVATE_NETWORKS: ${NAUTO_BLOCK_PRIVATE_NETWORKS:-true}
+      # Chromium's own sandbox needs user namespaces, which Docker's default seccomp
+      # profile blocks. This container is the isolation boundary instead (non-root,
+      # no capabilities, read-only, no-new-privileges). To keep Chromium's sandbox as
+      # well, add compose.sandbox.yaml (see "Running untrusted content" in README.md).
+      NAUTO_CHROMIUM_SANDBOX: ${NAUTO_CHROMIUM_SANDBOX:-false}
+      # Seconds between live-view screenshots shown in the web UI ("none" turns it off).
+      NAUTO_LIVE_VIEW_INTERVAL: ${NAUTO_LIVE_VIEW_INTERVAL:-1}
+      # Secrets for scripts (nauto.secret("SHOP_PASSWORD")): the only part of the worker's
+      # environment that reaches the script host. Uncomment and set them in .env.
+      # NAUTO_SECRET_SHOP_PASSWORD: ${NAUTO_SECRET_SHOP_PASSWORD:-}
+    volumes:
+      - scripts:/scripts:ro
+    shm_size: 1gb                 # Chromium needs more than Docker's 64 MB /dev/shm
+    mem_limit: 4g
+    pids_limit: 1024
+    depends_on:
+      redis:
+        condition: service_healthy
+    networks: [backend, egress]
+
+volumes:
+  scripts: {}
+
+networks:
+  frontend: {}
+  egress: {}                      # internet access for browsers
+  backend:
+    internal: true                # Redis is never reachable from outside

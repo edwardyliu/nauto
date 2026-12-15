@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Demo shop</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <h1>Demo shop</h1>
+  <nav><a href="index.html">Home</a></nav>
+  <section id="products">
+    <article class="product" data-sku="A1">
+      <h2>Teapot</h2> <span class="price">$25.00</span>
+      <a href="item.html?sku=A1">Details</a> <span class="tag">kitchen</span>
+    </article>
+    <article class="product" data-sku="B2">
+      <h2>Kettle</h2> <span class="price">$40.00</span>
+      <a href="item.html?sku=B2">Details</a> <span class="tag">kitchen</span> <span class="tag">sale</span>
+    </article>
+    <article class="product" data-sku="C3">
+      <h2>Mug</h2> <span class="price">$8.50</span>
+      <a href="item.html?sku=C3">Details</a>
+    </article>
+  </section>
+  <button id="more">Load more</button>
+  <section>
+    <table id="stock">
+      <thead><tr><th>Item</th><th>Stock</th><th>Price</th></tr></thead>
+      <tbody>
+        <tr><td>Teapot</td><td>3</td><td>$25.00</td></tr>
+        <tr><td>Kettle</td><td>0</td><td>$40.00</td></tr>
+        <tr><td>Mug</td><td>12</td><td>$8.50</td></tr>
+      </tbody>
+    </table>
+  </section>
+  <section>
+    <p><a id="open-help" href="help.html" target="_blank">Help (opens a new tab)</a></p>
+    <p><a id="report" href="report.csv" download>Download the stock report</a></p>
+    <p><button id="empty">Empty the cart</button> Emptied: <span id="emptied" class="out">no</span></p>
+    <p><button id="coupon">Enter a coupon</button> Coupon: <span id="code" class="out"></span></p>
+    <p><input id="upload" type="file" multiple> Files: <span id="files" class="out"></span></p>
+  </section>
+  <iframe id="checkout" src="checkout.html" title="checkout" width="420" height="120"></iframe>
+  <script>
+    const $ = (id) => document.getElementById(id);
+    $("more").addEventListener("click", async () => {
+      const page = document.querySelectorAll(".product").length;
+      const response = await fetch(`products.json?after=${page}`);
+      const payload = await response.json();
+      for (const item of payload.products) {
+        const card = document.createElement("article");
+        card.className = "product";
+        card.dataset.sku = item.sku;
+        card.innerHTML = `<h2></h2> <span class="price"></span> <a>Details</a>`;
+        card.querySelector("h2").textContent = item.name;
+        card.querySelector(".price").textContent = item.price;
+        card.querySelector("a").href = `item.html?sku=${item.sku}`;
+        $("products").appendChild(card);
+      }
+    });
+    $("empty").addEventListener("click", () => {
+      $("emptied").textContent = confirm("Empty the cart?") ? "yes" : "no";
+    });
+    $("coupon").addEventListener("click", () => {
+      $("code").textContent = prompt("Coupon code?", "") ?? "(cancelled)";
+    });
+    $("upload").addEventListener("change", (event) => {
+      $("files").textContent = Array.from(event.target.files, (file) => file.name).join(", ");
+    });
+  </script>
+</body>
+</html>

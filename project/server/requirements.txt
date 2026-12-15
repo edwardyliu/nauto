@@ -1,7 +1,0 @@
-dataclasses==0.7
-Flask==1.1.2
-Flask-Cors==3.0.8
-pytz==2019.3
-redis==3.5.1
-rq==1.4.0
-selenium==3.141.0

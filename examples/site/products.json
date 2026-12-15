@@ -1,0 +1,6 @@
+{
+  "products": [
+    {"sku": "D4", "name": "Saucer", "price": "$4.00"},
+    {"sku": "E5", "name": "Tray", "price": "$15.00"}
+  ]
+}

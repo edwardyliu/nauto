@@ -1,0 +1,23 @@
+{
+  "name": "TEST LUT",
+  "env": "TEST",
+  "steps": [
+    {
+      "action": "goto",
+      "url": "https://www.google.com/"
+    },
+    {
+      "action": "type",
+      "selector": "xpath=//input[@name='q']",
+      "text": "Python Module ${usrId}"
+    },
+    {
+      "action": "press",
+      "key": "Enter"
+    },
+    {
+      "action": "sleep",
+      "seconds": 1.5
+    }
+  ]
+}

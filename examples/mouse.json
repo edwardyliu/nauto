@@ -1,0 +1,31 @@
+{
+  "name": "mouse",
+  "env": "DEMO",
+  "description": "Left, right and double clicks, hover, press-and-hold, drag and drag-and-drop.",
+  "variables": { "base_url": "http://127.0.0.1:8000" },
+  "steps": [
+    { "action": "goto", "url": "${base_url}/mouse.html" },
+    { "action": "click", "selector": "#click-pad" },
+    { "action": "click", "selector": "#click-pad", "modifiers": ["Shift"] },
+    { "action": "assert_text", "selector": "#modifiers", "text": "shift" },
+    { "action": "right_click", "selector": "#right-pad" },
+    { "action": "double_click", "selector": "#double-pad" },
+    { "action": "hover", "selector": "#hover-pad" },
+    { "action": "assert_text", "selector": "#clicks", "text": "2", "exact": true },
+    { "action": "assert_text", "selector": "#right-clicks", "text": "1", "exact": true },
+    { "action": "assert_text", "selector": "#double-clicks", "text": "1", "exact": true },
+    { "action": "assert_text", "selector": "#hovered", "text": "yes" },
+
+    { "action": "mouse_down", "selector": "#press-pad" },
+    { "action": "assert_text", "selector": "#button-state", "text": "down" },
+    { "action": "mouse_up" },
+    { "action": "assert_text", "selector": "#button-state", "text": "up" },
+
+    { "action": "drag", "selector": "#box", "dx": 120, "dy": 60, "label": "drag the box" },
+    { "action": "assert_text", "selector": "#box-pos", "text": "140,80", "exact": true },
+
+    { "action": "drag_and_drop", "source": "#card", "target": "#done" },
+    { "action": "assert_text", "selector": "#dropped", "text": "Write tests -> done" },
+    { "action": "screenshot", "name": "mouse-final" }
+  ]
+}

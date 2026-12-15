@@ -1,0 +1,14 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Checkout</title></head>
+<body>
+  <label for="card">Card</label> <input id="card" type="text" autocomplete="off">
+  <button id="pay">Pay</button> <span id="paid"></span>
+  <script>
+    document.getElementById("pay").addEventListener("click", () => {
+      const card = document.getElementById("card").value;
+      document.getElementById("paid").textContent = card ? `paid with ${card.slice(-4)}` : "no card";
+    });
+  </script>
+</body>
+</html>

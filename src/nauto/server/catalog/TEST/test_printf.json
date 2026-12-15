@@ -1,0 +1,33 @@
+{
+  "name": "TEST PRINTF",
+  "env": "TEST",
+  "description": "Log formatted messages built from variables (v1 PRINTF).",
+  "variables": {
+    "who": "Edward Y. Liu",
+    "mood": "Happy"
+  },
+  "steps": [
+    {
+      "action": "goto",
+      "url": "https://www.google.com/"
+    },
+    {
+      "action": "log",
+      "message": "my name is ${who} and I am ${mood}!",
+      "into": "greeting"
+    },
+    {
+      "action": "goto",
+      "url": "https://www.youtube.com/"
+    },
+    {
+      "action": "set",
+      "name": "mood",
+      "value": "Hyper"
+    },
+    {
+      "action": "log",
+      "message": "I am ${mood}! my name is ${who}! (earlier: ${greeting})"
+    }
+  ]
+}

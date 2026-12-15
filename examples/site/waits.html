@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Waiting games</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <h1>Waiting games</h1>
+  <nav><a href="index.html">Home</a></nav>
+  <section>
+    <p id="spinner">Loading...</p>
+    <p id="late" class="hidden">Content arrived late.</p>
+    <button id="load">Load data</button>
+    <p>Data: <span id="data" class="out">none</span></p>
+    <button id="go">Go to step 2</button>
+    <ul id="items"></ul>
+  </section>
+  <script>
+    const $ = (id) => document.getElementById(id);
+    setTimeout(() => $("late").classList.remove("hidden"), 700);
+    setTimeout(() => $("spinner").remove(), 900);
+    $("load").addEventListener("click", async () => {
+      const response = await fetch("data.json");
+      const payload = await response.json();
+      $("data").textContent = payload.message;
+      for (const item of payload.items) {
+        const li = document.createElement("li");
+        li.className = "item";
+        li.textContent = item;
+        $("items").appendChild(li);
+      }
+    });
+    $("go").addEventListener("click", () => {
+      setTimeout(() => history.pushState({}, "", "?step=2"), 300);
+    });
+  </script>
+</body>
+</html>
