@@ -6,7 +6,7 @@ import re
 
 import pytest
 
-from nauto.errors import ParseError, ScriptError
+from nauto.core.errors import ParseError, ScriptError
 from nauto.scripting.analyze import MAX_SOURCE_BYTES, analyze
 
 SCRIPT = '''"""Shop helpers."""

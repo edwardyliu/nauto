@@ -9,9 +9,7 @@ import pytest
 
 import nauto
 from nauto import Job, Runner, Status
-from nauto.engine.backend import DriverOutput, PageDriver
-from nauto.engine.playwright_backend import PlaywrightBackend, PlaywrightSession
-from nauto.ir import Step
+from nauto.drivers.playwright import PlaywrightPage
 from tests.integration.conftest import failures, integration_config
 from tests.support import flow
 
@@ -60,35 +58,22 @@ async def test_parallel_jobs_beat_sequential_time(runner: Runner, site: str) -> 
     assert elapsed < sequential * 0.75, f"{elapsed:.2f}s is not parallel enough"
 
 
-class _CrashingDriver:
-    """Closes its browser the first time a step labelled ``crash`` runs."""
+async def test_browser_crash_is_recovered(site: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    original = PlaywrightPage.reload
+    crashed: list[bool] = []
 
-    crashed = False
+    async def reload(self: PlaywrightPage, **options: Any) -> None:
+        if not crashed:  # the first reload closes the whole browser under the job
+            crashed.append(True)
+            browser = self.native.context.browser
+            assert browser is not None
+            await browser.close()
+        await original(self, **options)
 
-    def __init__(self, inner: PageDriver, browser: Any) -> None:
-        self._inner = inner
-        self._browser = browser
-
-    async def run(self, step: Step, *, timeout_ms: float) -> DriverOutput | None:
-        if step.label == "crash" and not _CrashingDriver.crashed:
-            _CrashingDriver.crashed = True
-            await self._browser.close()
-        return await self._inner.run(step, timeout_ms=timeout_ms)
-
-
-class _CrashingBackend(PlaywrightBackend):
-    async def open_session(self, browser: Any, *, downloads: bool = False) -> PlaywrightSession:
-        session = await super().open_session(browser, downloads=downloads)
-        session._driver = _CrashingDriver(session.driver, browser)  # type: ignore[assignment]
-        return session
-
-
-async def test_browser_crash_is_recovered(site: str) -> None:
+    monkeypatch.setattr(PlaywrightPage, "reload", reload)
     config = integration_config(job_retries=1, concurrency=2)
-    crash = flow(
-        'goto("${base}/index.html")\nreload(label="crash")\nassert_title("nauto demo")', "crash"
-    )
-    async with nauto.Runner(config, backend=_CrashingBackend(config)) as runner:
+    crash = flow('goto("${base}/index.html")\nreload()\nassert_title("nauto demo")', "crash")
+    async with nauto.Runner(config) as runner:
         report = await runner.run([Job.of(crash, variables={"base": site})])
         stats = runner.pool.stats if runner.pool else None
     (result,) = report.jobs

@@ -3,7 +3,7 @@ from __future__ import annotations
 import pytest
 from pydantic import ValidationError
 
-from nauto import ir
+from nauto.workflows import ir
 
 
 def test_registry_is_complete_and_consistent() -> None:

@@ -2,7 +2,7 @@ name: ci
 
 on:
   push:
-    branches: [master]
+    branches: [main, "release/**"]
   pull_request:
 
 permissions:
@@ -19,9 +19,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python: ["3.11", "3.12", "3.13"]
+        python: ["3.12", "3.13", "3.14", "3.15"]
     env:
       NAUTO_REQUIRE_BROWSER: "1" # integration tests fail (not skip) without a browser
+      NAUTO_CONFORMANCE_BROWSERS: chromium # every engine and driver: the conformance job
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
@@ -31,11 +32,69 @@ jobs:
       - run: uv run ruff format --check
       - run: uv run ruff check
       - run: uv run mypy
+      - name: Generated references are current (skills/*/references, llms.txt)
+        run: uv run nauto docs --check
       - name: Install Chromium
         run: uv run playwright install --with-deps chromium
       - name: Allow Chromium's user-namespace sandbox (Ubuntu 24.04 restricts it)
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - run: uv run pytest
+
+  browsers:
+    # The example browser tests (examples/tests) in every browser engine, via the pytest
+    # plugin. The full suite above runs on Chromium. macOS runs in macos.yml, on demand.
+    name: browsers (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            install: uv run playwright install --with-deps chromium firefox webkit
+            browsers: --browser chromium --browser firefox --browser webkit
+          - os: windows-2025
+            install: echo "Chrome and Edge are preinstalled"
+            browsers: --browser chrome --browser msedge
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          python-version: "3.13"
+      - run: uv sync --locked --all-extras
+      - run: ${{ matrix.install }}
+      - name: Allow Chromium's user-namespace sandbox (Ubuntu 24.04 restricts it)
+        if: runner.os == 'Linux'
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - run: uv run pytest examples/tests ${{ matrix.browsers }} -rs --junitxml reports/browsers.xml
+
+  conformance:
+    # tests/conformance in every browser and driver each runner has: the same tests must
+    # pass identically everywhere.
+    name: conformance (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            install: uv run playwright install --with-deps chromium firefox webkit
+            browsers: chromium,firefox,webkit,firefox@webdriver,chrome@webdriver
+          - os: windows-2025
+            install: echo "Chrome, Edge, Firefox and their drivers are preinstalled"
+            browsers: chrome,msedge,firefox@webdriver,chrome@webdriver,msedge@webdriver
+    env:
+      NAUTO_CONFORMANCE_BROWSERS: ${{ matrix.browsers }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          python-version: "3.13"
+      - run: uv sync --locked --all-extras
+      - run: ${{ matrix.install }}
+      - name: Allow Chromium's user-namespace sandbox (Ubuntu 24.04 restricts it)
+        if: runner.os == 'Linux'
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - run: uv run pytest tests/conformance -rs --junitxml reports/conformance.xml
 
   ui:
     runs-on: ubuntu-24.04

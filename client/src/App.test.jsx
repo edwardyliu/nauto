@@ -4,11 +4,6 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import App from './App.jsx'
 import { CONFIG, job, json, mockApi, ok, task } from './testing.js'
 
-const catalog = [
-  { env: 'TEST', name: 'TEST LUT' },
-  { env: 'TEST', name: 'TEST MOUSE' },
-]
-
 let tasks
 let detail
 let events
@@ -16,19 +11,11 @@ let workers
 
 function routes(extra = {}) {
   return mockApi({
-    'GET /api/keys': () => json(catalog),
     'GET /api/config': () => ok(CONFIG),
-    'GET /api/tasks': () => ok(tasks()),
+    'GET /api/runs': () => ok(tasks()),
     'GET /api/workers': () => ok(workers()),
-    'GET /api/tasks/*': (url) =>
-      url.includes('/events') ? ok({ events: events(url), next: '9-0' }) : ok(detail()),
-    'POST /api/job': (url, options) => {
-      const body = JSON.parse(options.body)
-      if (body.receipt !== undefined && !body.receipt.includes('@')) {
-        return json({ status: 'error', message: 'invalid request: receipt' }, 400)
-      }
-      return ok({ job_id: 'abc123', task_id: 'abc123' }, 202)
-    },
+    'GET /api/runs/*': (url) =>
+      url.includes('/events') ? ok({ events: events(url), cursor: '9-0' }) : ok(detail()),
     ...extra,
   })
 }
@@ -47,67 +34,7 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-async function addRow(user) {
-  fireEvent.click(screen.getByLabelText('add rows'))
-  const dialog = await screen.findByRole('dialog')
-  fireEvent.change(within(dialog).getByLabelText('User ID'), { target: { value: user } })
-  fireEvent.click(within(dialog).getByRole('button', { name: 'Add' }))
-  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
-}
-
-test('loads the catalog and queues a job with the table rows', async () => {
-  render(<App />)
-  await waitFor(() => expect(fetch).toHaveBeenCalledWith('/api/keys', expect.anything()))
-  await addRow('ann')
-  expect(screen.getByDisplayValue('ann')).toBeTruthy()
-
-  fireEvent.change(screen.getByLabelText('Email report to'), { target: { value: 'ops@example.com' } })
-  fireEvent.click(screen.getByRole('button', { name: 'Send' }))
-
-  expect(await screen.findByTestId('task-id')).toHaveProperty('textContent', 'abc123')
-  const [, options] = fetch.mock.calls.find(([url]) => url === '/api/job')
-  const body = JSON.parse(options.body)
-  expect(body).toEqual({
-    receipt: 'ops@example.com',
-    data: [{ usrId: 'ann', orderId: '', lut: '', env: '', name: '' }],
-  })
-  expect(options.headers['Content-Type']).toBe('application/json')
-  // ...and opens the new task to watch it.
-  expect(await screen.findByText('demo')).toBeTruthy()
-  expect(window.location.hash).toBe('#/tasks/abc123')
-})
-
-test('the report email is optional', async () => {
-  render(<App />)
-  await addRow('ann')
-  fireEvent.click(screen.getByRole('button', { name: 'Send' }))
-  expect(await screen.findByTestId('task-id')).toBeTruthy()
-  const [, options] = fetch.mock.calls.find(([url]) => url === '/api/job')
-  expect(JSON.parse(options.body)).not.toHaveProperty('receipt')
-})
-
-test('shows the server error message', async () => {
-  render(<App />)
-  await addRow('bob')
-  fireEvent.change(screen.getByLabelText('Email report to'), { target: { value: 'nope' } })
-  fireEvent.click(screen.getByRole('button', { name: 'Send' }))
-  expect(await screen.findByText('invalid request: receipt')).toBeTruthy()
-})
-
-test('filters and deletes selected rows', async () => {
-  render(<App />)
-  await addRow('ann')
-  await addRow('bob')
-  fireEvent.change(screen.getByLabelText('search rows'), { target: { value: 'bo' } })
-  expect(screen.queryByDisplayValue('ann')).toBeNull()
-  fireEvent.click(screen.getByLabelText('select row bob'))
-  fireEvent.click(screen.getByLabelText('delete selected rows'))
-  fireEvent.change(screen.getByLabelText('search rows'), { target: { value: '' } })
-  expect(screen.getByDisplayValue('ann')).toBeTruthy()
-  expect(screen.queryByDisplayValue('bob')).toBeNull()
-})
-
-test('lists tasks and shows a task with its jobs, live view and logs', async () => {
+test('lists runs and shows a run with its jobs, live view and logs', async () => {
   tasks = () => [task({ jobs_done: 0 }), task({ id: 'old1', title: 'yesterday', status: 'failed', jobs_failed: 1 })]
   events = () => [
     { id: '1-0', kind: 'job_started', job_id: 'job1', job: 'hello[1]', ts: 1_700_000_001, attempt: 1 },
@@ -130,19 +57,19 @@ test('lists tasks and shows a task with its jobs, live view and logs', async () 
     { id: '4-0', kind: 'log', job_id: '', job: '', ts: 1_700_000_004, level: 'info', message: 'task started: 1 job(s)', source: 'worker' },
   ]
   render(<App />)
-  fireEvent.click(screen.getByRole('link', { name: /Tasks/ }))
+  fireEvent.click(screen.getByRole('link', { name: /Runs/ }))
   const row = await screen.findByTestId('task-abc123')
   expect(within(row).getByText('Running')).toBeTruthy()
   expect(within(screen.getByTestId('task-old1')).getByText('Failed')).toBeTruthy()
 
-  const summary = screen.getByRole('region', { name: 'task summary' })
-  expect(within(summary).getAllByText('of the latest 2 tasks')).toHaveLength(2) // passed and failed
+  const summary = screen.getByRole('region', { name: 'run summary' })
+  expect(within(summary).getAllByText('of the latest 2 runs')).toHaveLength(2) // passed and failed
   expect(within(summary).getByText('right now').previousSibling.textContent).toBe('1')
 
   fireEvent.click(row)
   expect(await screen.findByText('Live view · hello[1]')).toBeTruthy()
   const image = await screen.findByAltText('live view of hello[1]')
-  expect(image.getAttribute('src')).toMatch(/^\/api\/tasks\/abc123\/frames\/job1\?v=\d+$/)
+  expect(image.getAttribute('src')).toMatch(/^\/api\/runs\/abc123\/frames\/job1\?v=\d+$/)
   expect(screen.getByText(/step 2: click — submit/)).toBeTruthy()
 
   const log = await screen.findByRole('log', { name: 'task log' })
@@ -159,60 +86,61 @@ test('lists tasks and shows a task with its jobs, live view and logs', async () 
   expect(within(log).getByText(/hello ann/)).toBeTruthy()
 })
 
-test('announces tasks that finish while the page is open', async () => {
+test('announces runs that finish while the page is open', async () => {
   let calls = 0
   tasks = () => {
     calls += 1
     return [task({ status: calls === 1 ? 'running' : 'passed', jobs_done: 1, jobs_passed: 1 })]
   }
   render(<App />)
-  expect(await screen.findByText(/Task "demo" passed \(1 passed, 0 failed\)/, {}, { timeout: 5000 })).toBeTruthy()
+  expect(await screen.findByText(/Run "demo" passed \(1 passed, 0 failed\)/, {}, { timeout: 5000 })).toBeTruthy()
   fireEvent.click(screen.getByRole('button', { name: 'View' }))
   await waitFor(() => expect(window.location.hash).toBe('#/tasks/abc123'))
 }, 10_000)
 
-test('shows results and errors of finished tasks', async () => {
+test('shows results and errors of finished runs', async () => {
   window.history.replaceState(null, '', '/#/tasks/abc123')
   detail = () => ({
     ...task({ status: 'failed', finished: 1_700_000_009, jobs_done: 1, jobs_failed: 1 }),
     jobs: [job({ status: 'failed', step: null, error: 'click failed', finished: 1_700_000_009 })],
     result: {
+      kind: 'workflow',
       passed: 0,
       failed: 1,
-      emailed: false,
-      rows: [{ usrId: 'hello[1]', env: 'CUSTOM', name: 'hello', status: 'failed', orderId: '', memos: '', error: 'click failed' }],
+      rows: [{ job: 'job1', name: 'hello[1]', browser: 'firefox', status: 'failed', value: null, error: 'click failed' }],
     },
   })
   render(<App />)
   const results = await screen.findByRole('table', { name: 'results' })
   expect(within(results).getAllByText('click failed')).toHaveLength(1)
-  expect(within(results).getByText('Last output')).toBeTruthy()
+  expect(within(results).getByText('firefox')).toBeTruthy()
+  expect(within(results).queryByText('Returned')).toBeNull()
   expect(screen.getByText(/Results · 0 passed, 1 failed/)).toBeTruthy()
 })
 
-test('shows which worker runs which task, and warns when none is up', async () => {
+test('shows the workers, and warns when none is up', async () => {
   tasks = () => [task()]
   render(<App />)
-  fireEvent.click(screen.getByRole('link', { name: /Tasks/ }))
+  fireEvent.click(screen.getByRole('link', { name: /Runs/ }))
   expect(await screen.findByText(/No workers are running/)).toBeTruthy()
   cleanup()
 
   workers = () => [
-    { name: 'w1', hostname: 'box', pid: 7, state: 'busy', task_id: 'abc123', birth: 1, heartbeat: 2 },
-    { name: 'w2', hostname: 'box', pid: 8, state: 'idle', task_id: null, birth: 1, heartbeat: 2 },
+    { id: 'w1', labels: ['chromium', 'firefox'], capacity: 4, inflight: 2, draining: false },
+    { id: 'w2', labels: ['webkit'], capacity: 4, inflight: 0, draining: true },
   ]
   render(<App />)
   const bar = await screen.findByRole('region', { name: 'workers' })
-  expect(within(bar).getByText('box:8 · idle')).toBeTruthy()
-  fireEvent.click(await within(bar).findByText('box:7 · running demo'))
-  await waitFor(() => expect(window.location.hash).toBe('#/tasks/abc123'))
+  expect(within(bar).getByText('w1 · chromium, firefox · 2/4 busy')).toBeTruthy()
+  expect(within(bar).getByText('w2 · webkit · draining')).toBeTruthy()
+  expect(screen.getByText('2 online · 1 busy')).toBeTruthy()
 })
 
-test('reports unknown tasks', async () => {
+test('reports unknown runs', async () => {
   window.history.replaceState(null, '', '/#/tasks/gone')
-  routes({ 'GET /api/tasks/*': () => json({ status: 'error', message: 'unknown task' }, 404) })
+  routes({ 'GET /api/runs/*': () => json({ status: 'error', message: 'unknown run' }, 404) })
   render(<App />)
-  expect(await screen.findByText('This task does not exist or has expired.')).toBeTruthy()
+  expect(await screen.findByText('This run does not exist or has expired.')).toBeTruthy()
 })
 
 test('switches between light, dark and system colour modes', async () => {
@@ -259,7 +187,7 @@ test('asks for the access token when the service requires one', async () => {
 })
 
 test('a 401 from any call shows the sign-in screen', async () => {
-  routes({ 'GET /api/tasks': () => json({ status: 'error', message: 'sign in', auth: 'required' }, 401) })
+  routes({ 'GET /api/runs': () => json({ status: 'error', message: 'sign in', auth: 'required' }, 401) })
   render(<App />)
   expect(await screen.findByRole('form', { name: 'sign in' })).toBeTruthy()
 })
@@ -273,14 +201,24 @@ test('shows what Python tasks returned', async () => {
       kind: 'python',
       passed: 1,
       failed: 0,
-      emailed: false,
-      rows: [{ usrId: 'buy[1]', env: '', name: 'buy', status: 'passed', orderId: '', memos: '', error: '', value: { sku: 'A1', qty: 2 } }],
+      rows: [{ job: 'job1', name: 'buy[1]', browser: 'chromium', status: 'passed', error: null, value: { sku: 'A1', qty: 2 } }],
     },
   })
   render(<App />)
   const results = await screen.findByRole('table', { name: 'results' })
   expect(within(results).getByText('Returned')).toBeTruthy()
   expect(within(results).getByText('{"sku":"A1","qty":2}')).toBeTruthy()
-  expect(within(results).getByText('Task')).toBeTruthy()
+  expect(within(results).getByText('Browser')).toBeTruthy()
   expect(screen.getByText(/3 steps/)).toBeTruthy()
+})
+
+test('cancels a running run', async () => {
+  window.history.replaceState(null, '', '/#/runs/abc123') // the link nauto submit prints
+  const fetch = routes({ 'POST /api/runs/*': () => ok({ run_id: 'abc123', cancelled: true }, 202) })
+  render(<App />)
+  fireEvent.click(await screen.findByRole('button', { name: 'Cancel run' }))
+  await waitFor(() =>
+    expect(fetch).toHaveBeenCalledWith('/api/runs/abc123/cancel', expect.objectContaining({ method: 'POST' })),
+  )
+  expect(await screen.findByText('Cancelling the run…')).toBeTruthy()
 })

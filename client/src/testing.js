@@ -4,7 +4,7 @@ import { vi } from 'vitest'
 export const json = (body, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
 
-// routes: { 'GET /api/keys': (url, options) => Response, 'GET /api/tasks/*': ... }
+// routes: { 'GET /api/config': (url, options) => Response, 'GET /api/runs/*': ... }
 export function mockApi(routes) {
   const fetch = vi.fn(async (url, options = {}) => {
     const method = options.method ?? 'GET'
@@ -24,17 +24,17 @@ export const ok = (data, status = 200) => json({ status: 'success', data }, stat
 
 export const CONFIG = {
   editable: true,
-  email: true,
   formats: ['python', 'json', 'xml', 'csv', 'tsv'],
-  custom_env: 'CUSTOM',
-  max_rows: 500,
+  max_rows: 1000,
   auth: false,
+  default_browser: 'chromium',
+  artifacts: false,
 }
 
 export function task(overrides = {}) {
   return {
     id: 'abc123',
-    kind: 'run',
+    kind: 'python',
     title: 'demo',
     status: 'running',
     created: 1_700_000_000,
@@ -44,7 +44,8 @@ export function task(overrides = {}) {
     jobs_done: 0,
     jobs_passed: 0,
     jobs_failed: 0,
-    emailed: false,
+    jobs_skipped: 0,
+    browsers: ['chromium'],
     error: null,
     result: null,
     ...overrides,
@@ -66,6 +67,7 @@ export function job(overrides = {}) {
     finished: null,
     error: null,
     frame: true,
+    browser: 'chromium',
     ...overrides,
   }
 }

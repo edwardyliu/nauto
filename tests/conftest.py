@@ -7,6 +7,8 @@ import pytest
 
 from tests.support import serve_site
 
+pytest_plugins = ["pytester"]
+
 # Local runs show the browser by default; the test-suite never opens windows.
 os.environ.setdefault("NAUTO_HEADLESS", "1")
 

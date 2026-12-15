@@ -1,0 +1,13 @@
+{
+  "name": "nauto",
+  "owner": {
+    "name": "Edward Y. Liu"
+  },
+  "plugins": [
+    {
+      "name": "nauto",
+      "source": "./",
+      "description": "nauto skills (scripts, cross-browser tests, browser agents, cluster) and the nauto MCP server."
+    }
+  ]
+}

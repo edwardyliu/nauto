@@ -8,9 +8,9 @@ from pathlib import Path
 import pytest
 
 import nauto
-from nauto import ir
-from nauto.errors import ParseError
-from nauto.parsers import Limits, detect_format
+from nauto.core.errors import ParseError
+from nauto.workflows import ir
+from nauto.workflows.parsers import Limits, detect_format
 
 JSON_DOC = {
     "name": "signup",

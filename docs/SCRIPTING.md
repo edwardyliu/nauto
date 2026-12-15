@@ -31,7 +31,7 @@ The same file runs three ways, unchanged:
 |---|---|
 | With Python | `python signup.py --var name="Ada Lovelace"`: a browser window opens and you watch it work |
 | With the CLI | `nauto run signup.py --data people.csv -j 4`: one run per row, four at a time |
-| On a nauto job service | `nauto submit signup.py --data people.csv`, or the web UI's **Scripts** page: workers run it in parallel, with live screenshots, logs and results |
+| On a nauto cluster | `nauto submit signup.py --data people.csv --browser chromium --browser firefox`, or the web UI's **Scripts** page: workers run it in parallel, with live screenshots, logs and results |
 
 Every example in this guide is checked by the test suite: the code parses, and every
 method it uses exists.
@@ -52,7 +52,7 @@ method it uses exists.
 12. [Logging](#12-logging)
 13. [Secrets](#13-secrets)
 14. [Running scripts on your machine](#14-running-scripts-on-your-machine)
-15. [Running scripts on the job service](#15-running-scripts-on-the-job-service)
+15. [Running scripts on the cluster](#15-running-scripts-on-the-cluster)
 16. [Using nauto from your own code](#16-using-nauto-from-your-own-code)
 17. [Debugging](#17-debugging)
 18. [API reference](#18-api-reference)
@@ -101,7 +101,7 @@ def order_history(page: nauto.Page, user: str) -> list[dict[str, str]]:
 
 A script may define several tasks; you then pick one with `--task NAME` (or in the web
 UI). Tasks must be defined at the top level of the file with the decorator, which is how
-the job service finds them without running the script.
+the cluster finds them without running the script.
 
 **`async def` tasks** receive an `AsyncPage` with the same methods as coroutines:
 
@@ -117,7 +117,7 @@ async def headline(page: nauto.AsyncPage, url: str = "https://example.com") -> s
 
 **`if __name__ == "__main__": nauto.main()`** gives the script its own command line, so
 `python script.py` runs it (with the options of `nauto run`). It does nothing when the
-script is loaded by `nauto run` or the job service.
+script is loaded by `nauto run` or the cluster.
 
 A script can import modules: installed packages, and modules next to it (on the job
 service, other scripts in its library). Code at the top level of the script runs once per
@@ -126,7 +126,7 @@ process, so keep it to definitions and cheap setup.
 ## 2. Inputs and results
 
 Inputs come from Python (`nauto.run(task, {"name": "Ada"})`), the command line (`--var
-name=Ada`), a data file (one run per row: `--data people.csv`) or the job service's run
+name=Ada`), a data file (one run per row: `--data people.csv`) or the cluster's run
 dialog. Values that arrive as text are converted to the parameter's annotated type:
 
 | Annotation | Accepted text |
@@ -153,8 +153,8 @@ pydantic models, paths and dates included) and becomes the run's `value`: printe
 
 ## 3. Finding elements
 
-Most page methods take a **selector** and act on the **first** element it matches.
-Selectors are [Playwright selectors](https://playwright.dev/python/docs/locators):
+Most page methods take a **selector**: a string that says which element to act on.
+The same selectors work with every browser and driver:
 
 | Selector | Matches |
 |---|---|
@@ -168,10 +168,21 @@ Before acting, nauto waits for the element to be attached, visible, stable, enab
 able to receive events, up to the action's timeout. That is why scripts rarely need
 explicit waits.
 
+**Selectors are strict.** An action, or a read of one value (`click`, `fill`, `text`,
+`attr`, `assert_text` ...), fails with code `AMBIGUOUS_LOCATOR` when its selector
+matches several elements, and the error lists what it matched. Make the selector more
+specific, or pick one element: `page.find(".item").first`, `.last`, `.nth(2)` or
+`.filter(has_text="Tea")`. Waits and visibility checks (`wait_for`, `exists`,
+`is_visible`, `assert_visible`, `assert_hidden`) look at the first match, and `texts`,
+`attrs`, `count` and `all` read every match. `strict_selectors=False` (or
+`NAUTO_STRICT_SELECTORS=false`) brings back nauto 2's first-match actions; JSON, XML and
+CSV workflows always use the first match.
+
 `page.find(selector)` gives an **element** handle and `page.all(selector)` every current
 match. Handles are looked up again on every use, so they keep working while the page
 changes. They have the same actions without the selector, plus `find`, `all`, `texts`,
-`count` and `extract` to search inside them:
+`count` and `extract` to search inside them, and `first`, `last`, `nth(i)` and
+`filter(has_text=...)` to narrow them down:
 
 ```python
 import nauto
@@ -220,6 +231,7 @@ def actions(page: nauto.Page) -> None:
     page.right_click("#context")
     page.hover("#tooltip-target")
     page.drag_to("#card", "#done")
+    page.drag_by("#slider .handle", 120, 0)  # press, move by (dx, dy), release
 
     # text and forms
     page.fill("#name", "Ada")  # replaces the value at once
@@ -474,7 +486,7 @@ def network(page: nauto.Page) -> dict[str, object]:
 
 Every URL a page or `fetch()` opens must pass the run's **network policy**: `http` and
 `https` only by default, plus host allow and deny lists and private-network blocking when
-configured (the job service blocks private networks unless its operator allows them).
+configured (the cluster blocks private networks unless its operator allows them).
 The policy protects you from the pages you visit; it does not restrict what your own
 Python code does.
 
@@ -529,8 +541,9 @@ def artifacts(page: nauto.Page) -> list[str]:
 Each call returns an `Artifact` with its `name`, `kind`, `size`, `path` (on disk) and
 `read_bytes()`. Locally they are written to `./nauto-artifacts/<job id>/` (`--artifacts
 DIR` to change it); a failed run adds a failure screenshot, and `--trace on` a Playwright
-trace. On the job service artifacts live in the worker's scratch directory for the
-duration of the task.
+trace. On the cluster they go to the shared `NAUTO_ARTIFACTS_DIR` when the operator sets
+one (the run's results then link to them), and otherwise to the worker's scratch
+directory for the duration of the jobs.
 
 ## 12. Logging
 
@@ -574,14 +587,14 @@ def sign_in(page: nauto.Page, user: str) -> None:
 `nauto.secret(name)` returns the value of the environment variable `NAME` (or
 `NAUTO_SECRET_NAME`), or of a secret given to the run (`--secret NAME`), and fails with a
 clear message when it is not set. From then on the value is masked as `***` in logs,
-step labels, error messages and results. On the job service, operators give workers
+step labels, error messages and results. On the cluster, operators give workers
 `NAUTO_SECRET_*` variables; they reach scripts and nothing else of the worker's
 configuration does.
 
 ## 14. Running scripts on your machine
 
 ```bash
-pip install "nauto @ git+https://github.com/edwardyliu/browser-automation.git"
+pip install "nauto @ git+https://github.com/edwardyliu/nauto.git"
 playwright install chromium              # or use your installed Chrome: --channel chrome
 nauto new check.py                       # a small script to start from
 python check.py                          # a browser window opens
@@ -628,28 +641,29 @@ Exit codes: 0 every run passed, 1 a run failed, 2 invalid input or configuration
 interrupted. All settings can also come from `NAUTO_*` environment variables (see the
 README's configuration reference).
 
-## 15. Running scripts on the job service
+## 15. Running scripts on the cluster
 
-The job service runs the same scripts at scale: an HTTP API with a web UI, Redis, and
-workers that each drive a pool of browsers (`docker compose up`, see the README).
+The cluster runs the same scripts at scale: a gateway with an HTTP API and a web UI,
+Redis, and workers that each drive a pool of browsers (`docker compose up`, see the
+README and [CLUSTER.md](CLUSTER.md)).
 
 - **Web UI.** On **Scripts**, write or paste a script (checked as you type: syntax errors
   with their line, and the tasks it defines with their inputs), save it to the library,
   and **Run** it: pick the task, fill in its inputs, and optionally paste data rows (one
-  parallel run per row). The **Tasks** page shows every run's progress, live
-  screenshots, logs and returned values.
+  parallel job per row) in one or more browsers. The **Runs** page shows every run's
+  progress, live screenshots, logs and returned values.
 - **`nauto submit`.** From your machine: `nauto submit signup.py --data people.csv
   --server https://nauto.example.com` sends the script, follows its log and prints the
-  results. The access token comes from `NAUTO_API_TOKEN`.
+  results; `--browser firefox` (repeatable) picks the browsers. The access token comes from `NAUTO_API_TOKEN`.
 
-On the service, scripts run **headless** in workers, in a separate process with a
+On the cluster, scripts run **headless** in workers, in a separate process with a
 minimal environment, and pages cannot reach private networks unless the operator allows
-it. Only the job service's operator decides which Python packages are installed (the
+it. Only the cluster's operator decides which Python packages are installed (the
 worker image) and which secrets workers hold (`NAUTO_SECRET_*`). A script can import
-modules from the service's script library.
+modules from the cluster's script library.
 
 Scripts are code: anyone who can submit one can run code on the workers. That is why
-the service requires an access token (`NAUTO_API_TOKEN`), and why it never runs a
+the gateway requires an access token (`NAUTO_API_TOKEN`), and why it never runs a
 script to find out what it contains: listing, checking and validating use static
 analysis only.
 
@@ -706,7 +720,7 @@ asyncio.run(main())
   shows only your script's frames.
 - **Try selectors** in an interactive session: `with nauto.browser() as b:` in a Python
   shell, then `b.page.goto(...)`, `b.page.count(".card")`.
-- **On the job service**: open the task, pick the job, and watch its live view and log.
+- **On the cluster**: open the run, pick the job, and watch its live view and log.
 
 ## 18. API reference
 
@@ -732,7 +746,7 @@ UI's **Reference** drawer.
 |---|---|
 | Navigation | `goto`, `back`, `forward`, `reload`, `url`, `title`, `content` |
 | Finding | `find`, `all`, `frame`, `get_by_text`, `get_by_role`, `get_by_label`, `get_by_placeholder`, `get_by_test_id` |
-| Actions | `click`, `double_click`, `right_click`, `hover`, `fill`, `type`, `press`, `clear`, `check`, `uncheck`, `set_checked`, `select`, `upload`, `focus`, `blur`, `scroll_into_view`, `drag_to`, `dispatch`, `fill_form` |
+| Actions | `click`, `double_click`, `right_click`, `hover`, `fill`, `type`, `press`, `clear`, `check`, `uncheck`, `set_checked`, `select`, `upload`, `focus`, `blur`, `scroll_into_view`, `drag_to`, `drag_by`, `dispatch`, `fill_form` |
 | Keyboard and mouse | `press_key`, `type_text`, `key_down`, `key_up`, `mouse_move`, `mouse_down`, `mouse_up`, `mouse_click`, `scroll_by`, `scroll_to_bottom`, `set_viewport` |
 | Reading | `text`, `texts`, `html`, `attr`, `attrs`, `value`, `count`, `exists`, `is_visible`, `is_enabled`, `is_checked`, `table`, `table_rows`, `links`, `extract`, `evaluate` |
 | Waiting | `wait_for`, `wait_for_text`, `wait_for_url`, `wait_for_load`, `wait_until`, `wait` |
@@ -740,24 +754,44 @@ UI's **Reference** drawer.
 | Artifacts | `screenshot`, `pdf`, `save_html`, `download` |
 | Network | `block`, `block_urls`, `mock`, `set_headers`, `fetch`, `capture_responses`, `responses`, `wait_for_response` |
 | Dialogs and tabs | `on_dialog`, `dialogs`, `browser`, `bring_to_front`, `close`, `is_closed` |
+| Snapshots | `snapshot` (an outline of the page with refs), `ref` (the element a snapshot labelled `[ref=e12]`) |
 
 **`Element`** (from `find`, `all`, `get_by_*`): `click`, `double_click`, `right_click`,
 `hover`, `fill`, `type`, `press`, `clear`, `check`, `uncheck`, `set_checked`, `select`,
-`upload`, `focus`, `blur`, `scroll_into_view`, `drag_to`, `dispatch`, `wait_for`,
-`screenshot`, `text`, `html`, `attr`, `value`, `exists`, `is_visible`, `is_enabled`,
-`is_checked`, `box`, `evaluate`, `find`, `all`, `count`, `texts`, `extract`,
-`assert_visible`, `assert_hidden`, `assert_text`, `assert_value`, `assert_checked`.
+`upload`, `focus`, `blur`, `scroll_into_view`, `drag_to`, `drag_by`, `dispatch`,
+`wait_for`, `screenshot`, `text`, `html`, `attr`, `value`, `exists`, `is_visible`,
+`is_enabled`, `is_checked`, `box`, `evaluate`, `find`, `all`, `count`, `texts`,
+`extract`, `first`, `last`, `nth`, `filter`, `locator`, `assert_visible`,
+`assert_hidden`, `assert_text`, `assert_value`, `assert_checked`, `assert_count`.
+
+**`nauto.expect(page_or_element)`**: the same checks as assertions that read like
+sentences (`expect(page.find("#result")).to_have_text("Done")`, `to_contain_text`,
+`to_be_visible`, `to_be_hidden`, `to_have_value`, `to_be_checked`, `to_have_count`;
+`expect(page).to_have_url(...)`, `to_have_title`, `to_contain_title`).
 
 **`Browser`** (`page.browser`): `page`, `pages`, `new_page`, `next_page`, `cookies`,
 `add_cookies`, `clear_cookies`, `save_state`, `set_headers`, `set_offline`,
-`grant_permissions`, `set_geolocation`, `add_init_script`.
+`grant_permissions`, `set_geolocation`, `add_init_script`, `capabilities` (what the
+browser driver can do: `nauto.Capability.PDF in page.browser.capabilities`),
+`start_recording`, `recording` and `export` (the actions so far as a script, a pytest
+test or a JSON workflow; `nauto.browser(record=True)` records from the start).
+
+`nauto.connect("http://127.0.0.1:9222")` opens a session in a browser that is already
+running, and `nauto.SessionManager` keeps named sessions open between calls (see
+[MCP.md](MCP.md)).
 
 **`Response`** (from `fetch` and captures): `url`, `status`, `headers`, `body`, `method`,
 `ok`, `text()`, `json()`.
 
 The async classes (`AsyncPage`, `AsyncElement`, `AsyncFrame`, `AsyncBrowser`) have the same
-methods as coroutines, plus `playwright_page`, `playwright_context` and `locator` to reach
-Playwright's own objects.
+methods as coroutines, plus `native` on pages and browsers: the driver's own object (a
+Playwright `Page` or `BrowserContext` with the default driver), for anything nauto
+lacks. Code that uses it only works with that driver.
+
+Errors carry a stable `code` (`ELEMENT_NOT_FOUND`, `ELEMENT_NOT_ACTIONABLE`,
+`AMBIGUOUS_LOCATOR`, `NAVIGATION_FAILED`, `POLICY_BLOCKED`, `UNSUPPORTED` ...), a `hint`
+and `details`; `exc.to_dict()` gives all three as JSON-ready data. Step results in
+reports carry the same `code` and `hint`.
 
 ## 19. Moving from `.nauto` scripts
 

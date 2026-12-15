@@ -1,7 +1,7 @@
 """``nauto.secret``: passwords, tokens and API keys without leaking them.
 
 ``nauto.secret("SHOP_PASSWORD")`` returns the value from the job's secrets (``--secret``
-locally, secrets configured on the job service's workers) or the environment variable
+locally, secrets configured on the cluster's workers) or the environment variable
 ``SHOP_PASSWORD`` (or ``NAUTO_SECRET_SHOP_PASSWORD``). From then on the value is masked
 as ``***`` in logs, step labels, error messages and results.
 """
@@ -13,8 +13,8 @@ import re
 import threading
 from typing import Final
 
-from nauto.automation.context import current
-from nauto.errors import ConfigError
+from nauto.api.context import current
+from nauto.core.errors import ConfigError
 
 __all__ = ["registered", "secret"]
 
@@ -44,7 +44,7 @@ def secret(name: str, default: str | None = None) -> str:
     """Return secret ``name`` and mask its value in everything nauto reports.
 
     Looks in the job's secrets, then the environment (``NAME``, then
-    ``NAUTO_SECRET_NAME``). Raises :class:`~nauto.errors.ConfigError` when it is not set
+    ``NAUTO_SECRET_NAME``). Raises :class:`~nauto.core.errors.ConfigError` when it is not set
     and there is no ``default``.
     """
     if not _NAME.fullmatch(name):

@@ -15,14 +15,14 @@
 A task is a function whose **first parameter receives the page** (each run gets a fresh,
 isolated browser session) and whose **other parameters are its inputs**. Inputs come
 from Python (``nauto.run(sign_up, {"name": "Ada"})``), the command line
-(``--var name=Ada``), data files (one run per row) or the job service. Values that
+(``--var name=Ada``), data files (one run per row) or the cluster. Values that
 arrive as text are converted to the parameter's annotated type: ``int``, ``float``,
 ``bool`` (``true/false``, ``yes/no``, ``1/0``), ``Path``, ``date``/``datetime`` (ISO),
 ``list[...]``/``tuple[...]`` (comma-separated or a JSON array), ``dict`` (a JSON object),
 ``Literal[...]``, enums and ``X | None`` (empty or ``none`` gives ``None``).
 
 The return value becomes the run's result (converted to JSON-compatible data).
-``async def`` tasks receive an :class:`~nauto.automation.aio.AsyncPage` instead.
+``async def`` tasks receive an :class:`~nauto.api.aio.AsyncPage` instead.
 """
 
 from __future__ import annotations
@@ -39,9 +39,9 @@ import typing
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Final, Generic, Literal, ParamSpec, TypeVar, get_args, get_origin, overload
+from typing import Any, Final, Literal, ParamSpec, TypeVar, get_args, get_origin, overload
 
-from nauto.errors import ConfigError, InputError
+from nauto.core.errors import ConfigError, InputError
 
 __all__ = ["TASK_NAME", "Param", "Task", "coerce", "task"]
 
@@ -90,7 +90,7 @@ class Param:
         return str(self.annotation).replace("typing.", "")
 
 
-class Task(Generic[P, R]):
+class Task[**P, R]:
     """A function marked with :func:`task`. Calling it calls the function unchanged."""
 
     __name__: str
@@ -142,7 +142,7 @@ class Task(Generic[P, R]):
 
     def bind(self, inputs: Mapping[str, object]) -> dict[str, object]:
         """Check ``inputs`` against the task's parameters and convert text values to the
-        annotated types. Raises :class:`~nauto.errors.InputError`."""
+        annotated types. Raises :class:`~nauto.core.errors.InputError`."""
         known = {param.name: param for param in self.params}
         bound: dict[str, object] = {}
         for key, value in inputs.items():
@@ -212,7 +212,7 @@ def _type_hints(function: Callable[..., Any]) -> dict[str, Any]:
 
 
 @overload
-def task(function: Callable[P, R], /) -> Task[P, R]: ...
+def task[**P, R](function: Callable[P, R], /) -> Task[P, R]: ...
 
 
 @overload
@@ -221,7 +221,7 @@ def task(
 ) -> Callable[[Callable[P, R]], Task[P, R]]: ...
 
 
-def task(
+def task[**P, R](
     function: Callable[P, R] | None = None,
     /,
     *,

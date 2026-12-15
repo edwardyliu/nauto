@@ -201,7 +201,7 @@ function Problems({ check, onGoto }) {
   )
 }
 
-export default function ScriptsView({ config, selectedId, onSelect, onQueued, onNotice, onCatalogChanged }) {
+export default function ScriptsView({ config, selectedId, onSelect, onQueued, onNotice }) {
   const [scripts, setScripts] = useState(null)
   const [script, setScript] = useState(null)
   const [source, setSource] = useState('')
@@ -301,7 +301,6 @@ export default function ScriptsView({ config, selectedId, onSelect, onQueued, on
       onNotice({ severity: 'success', message: `Saved ${saved.id}.` })
       setScript({ ...saved, source, format, isNew: false })
       await loadList()
-      onCatalogChanged()
       if (script.isNew) onSelect(saved.id)
     } catch (error) {
       onNotice({ severity: 'error', message: error.message })
@@ -319,7 +318,6 @@ export default function ScriptsView({ config, selectedId, onSelect, onQueued, on
       onNotice({ severity: 'success', message: `Deleted ${script.id}.` })
       setScript(null)
       await loadList()
-      onCatalogChanged()
       onSelect(null)
     } catch (error) {
       onNotice({ severity: 'error', message: error.message })
@@ -350,8 +348,8 @@ export default function ScriptsView({ config, selectedId, onSelect, onQueued, on
   }, [scripts, query])
 
   const readOnly = !script?.editable || !editable
-  // Library scripts run as edited (saved or not); catalog scripts run by workflow name
-  // (JSON/XML/CSV) or by id (Python).
+  // On a writable library scripts run as edited (saved or not); on a read-only one they
+  // run by id.
   const runsSource = Boolean(script?.editable) && editable
   const python = format === 'python'
   const tasks = (check?.format === 'python' && !check.pending ? check.tasks : null) ?? script?.tasks ?? []
@@ -403,7 +401,7 @@ export default function ScriptsView({ config, selectedId, onSelect, onQueued, on
         subtitle={
           editable
             ? 'Write, check and run Python scripts, the same ones nauto runs on your machine. JSON, XML and CSV workflows work too; the Reference lists every method.'
-            : 'Read and run the catalog\'s scripts. This service is read-only: set NAUTO_SCRIPTS_DIR to create and edit scripts here.'
+            : 'Read and run the library\'s scripts. This cluster is read-only: set NAUTO_SCRIPTS_DIR to create and edit scripts here.'
         }
         actions={
           editable && (
@@ -442,7 +440,7 @@ export default function ScriptsView({ config, selectedId, onSelect, onQueued, on
                 None yet: start one with New script.
               </Typography>
             )}
-            {groupTitle('Catalog (read-only)')}
+            {groups.catalog.length > 0 && groupTitle('Library (read-only)')}
             {groups.catalog.map(listItem)}
           </List>
         </Paper>
@@ -481,7 +479,7 @@ export default function ScriptsView({ config, selectedId, onSelect, onQueued, on
               </TextField>
               {!script.editable && (
                 <Box component="span" sx={{ fontSize: 12.5, fontWeight: 600, color: 'text.secondary', px: 1, py: 0.25, borderRadius: 999, bgcolor: 'surface.sunken', border: 1, borderColor: 'divider' }}>
-                  read-only catalog script
+                  read-only script
                 </Box>
               )}
               {dirty && (
@@ -602,9 +600,9 @@ export default function ScriptsView({ config, selectedId, onSelect, onQueued, on
         <RunDialog
           open
           title={script.isNew ? name || 'new script' : script.id.replace(/^catalog\//, '')}
-          email={config?.email}
+          defaultBrowser={config?.default_browser}
           script={runsSource ? { format, source, name: NAME.test(name) ? name : 'script' } : null}
-          scriptId={!runsSource && python ? script.id : null}
+          scriptId={runsSource ? null : script.id}
           workflows={script.workflows}
           tasks={python ? tasks : null}
           onClose={() => setRunning(false)}

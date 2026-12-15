@@ -23,7 +23,7 @@ import TableRow from '@mui/material/TableRow'
 import Tooltip from '@mui/material/Tooltip'
 import Typography from '@mui/material/Typography'
 
-import { fetchEvents, fetchTask } from '../api.js'
+import { cancelTask, fetchEvents, fetchTask } from '../api.js'
 import { usePolling, useNow } from '../hooks.js'
 import { exportResults } from '../rows.js'
 import { elapsed, formatDateTime, formatDuration, formatRelative, isActive } from '../status.js'
@@ -34,7 +34,7 @@ import OutcomeBar from './OutcomeBar.jsx'
 import StatusChip from './StatusChip.jsx'
 
 const MAX_EVENTS = 5000
-const KINDS = { job: 'Users', scan: 'Orders', run: 'Run' }
+const KINDS = { python: 'Python', workflow: 'Workflows' }
 
 function Meta({ icon: Icon, children, title }) {
   return (
@@ -171,15 +171,12 @@ function Results({ task }) {
   const rows = task.result?.rows ?? []
   if (rows.length === 0) return null
   const python = task.result?.kind === 'python'
-  // Order lookups report "id, memos" as their last log line; other tasks just log;
-  // Python tasks return a value.
-  const outputLabel = python ? 'Returned' : task.kind === 'scan' ? 'Order' : 'Last output'
   return (
     <Paper variant="outlined" sx={{ borderRadius: '14px', overflow: 'hidden' }}>
       <Box sx={{ display: 'flex', alignItems: 'center', px: 2, py: 1.25 }}>
         <Typography variant="subtitle2" sx={{ flex: 1 }}>
           Results · {task.result.passed} passed, {task.result.failed} failed
-          {task.emailed ? ' · report emailed' : ''}
+          {task.result.skipped ? `, ${task.result.skipped} skipped` : ''}
         </Typography>
         <Tooltip title="Download results as CSV">
           <IconButton aria-label="download results" onClick={() => exportResults(rows, `nauto-${task.id}.csv`)}>
@@ -191,30 +188,28 @@ function Results({ task }) {
         <Table size="small" stickyHeader aria-label="results">
           <TableHead>
             <TableRow>
-              <TableCell>{python ? 'Job' : 'User / job'}</TableCell>
-              <TableCell>{python ? 'Task' : 'Workflow'}</TableCell>
+              <TableCell>Job</TableCell>
+              <TableCell>Browser</TableCell>
               <TableCell>Status</TableCell>
-              <TableCell>{outputLabel}</TableCell>
+              {python && <TableCell>Returned</TableCell>}
               <TableCell>Error</TableCell>
             </TableRow>
           </TableHead>
           <TableBody>
             {rows.map((row, index) => (
-              <TableRow key={index} hover>
-                <TableCell sx={{ fontWeight: 500 }}>{row.usrId}</TableCell>
-                <TableCell>{python ? row.name : `${row.env}/${row.name}`}</TableCell>
+              <TableRow key={row.job ?? index} hover>
+                <TableCell sx={{ fontWeight: 500 }}>{row.name}</TableCell>
+                <TableCell sx={{ fontFamily: MONO, fontSize: 12.5 }}>{row.browser}</TableCell>
                 <TableCell>
                   <StatusChip status={row.status} />
                 </TableCell>
-                {python ? (
+                {python && (
                   <TableCell
                     title={preview(row.value)}
                     sx={{ fontFamily: MONO, fontSize: 12.5, maxWidth: 460, overflowWrap: 'anywhere' }}
                   >
                     {preview(row.value)}
                   </TableCell>
-                ) : (
-                  <TableCell>{[row.orderId, row.memos].filter(Boolean).join(', ')}</TableCell>
                 )}
                 <TableCell
                   sx={(theme) => ({ color: paletteColor(theme, 'status.failed'), maxWidth: 420, overflowWrap: 'anywhere' })}
@@ -322,7 +317,7 @@ export default function TaskDetail({ taskId, onBack, onNotice }) {
 
   const back = (
     <Button startIcon={<ArrowBackRounded />} onClick={onBack} size="small" sx={{ mb: 1.5, ml: -1 }}>
-      All tasks
+      All runs
     </Button>
   )
 
@@ -330,7 +325,7 @@ export default function TaskDetail({ taskId, onBack, onNotice }) {
     return (
       <Box>
         {back}
-        <Alert severity="warning">This task does not exist or has expired.</Alert>
+        <Alert severity="warning">This run does not exist or has expired.</Alert>
       </Box>
     )
   }
@@ -356,9 +351,29 @@ export default function TaskDetail({ taskId, onBack, onNotice }) {
               {task.title || task.id}
             </Typography>
             <StatusChip status={task.status} size="medium" />
+            {active && (
+              <Button
+                variant="outlined"
+                color="error"
+                size="small"
+                onClick={async () => {
+                  try {
+                    await cancelTask(task.id)
+                    onNotice({ severity: 'info', message: 'Cancelling the run…' })
+                  } catch (error) {
+                    onNotice({ severity: 'error', message: error.message })
+                  }
+                }}
+              >
+                Cancel run
+              </Button>
+            )}
           </Box>
           <Box sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', columnGap: 2.5, rowGap: 1, mt: 1.5 }}>
-            <Meta icon={WorkspacesRounded}>{KINDS[task.kind] ?? task.kind ?? 'Task'}</Meta>
+            <Meta icon={WorkspacesRounded}>
+              {KINDS[task.kind] ?? task.kind ?? 'Run'}
+              {task.browsers?.length ? ` · ${task.browsers.join(', ')}` : ''}
+            </Meta>
             <Meta icon={ScheduleRounded} title={formatDateTime(task.created)}>
               Queued {formatRelative(task.created, now)}
             </Meta>
@@ -374,7 +389,7 @@ export default function TaskDetail({ taskId, onBack, onNotice }) {
           </Box>
           <OutcomeBar total={total} passed={task.jobs_passed || 0} failed={task.jobs_failed || 0} active={active} />
         </Paper>
-        {task.status === 'error' && <Alert severity="warning">{task.error || 'The task did not finish.'}</Alert>}
+        {task.status === 'error' && <Alert severity="warning">{task.error || 'The run did not finish.'}</Alert>}
         <Box sx={{ display: 'grid', gap: 2, gridTemplateColumns: { xs: '1fr', md: 'minmax(0, 5fr) minmax(0, 7fr)' } }}>
           <JobsList
             jobs={jobs}

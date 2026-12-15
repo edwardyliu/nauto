@@ -5,10 +5,13 @@ Commands::
     nauto run FILE...        run a Python script's task, or JSON/XML/CSV workflows
     nauto validate FILE...   check scripts and workflows without running anything
     nauto new FILE.py        start a new script from a template
-    nauto submit FILE.py     run a script on a nauto job service (cluster)
+    nauto submit FILE.py     run a script on a nauto cluster
     nauto compile FILE       print a JSON/XML/CSV workflow as canonical JSON
     nauto actions [NAME]     list workflow actions, or describe one
-    nauto serve / worker     the job service (requires the ``server`` extra)
+    nauto mcp                browser sessions as tools for AI agents (``mcp`` extra)
+    nauto serve / worker     the cluster gateway and workers (``cluster`` extra)
+    nauto docs [NAME]        print a reference generated from the code (api, tools ...)
+    nauto skills install     install the agent skills into .claude/skills/
 
 A script that ends with ``nauto.main()`` takes the ``run`` options itself:
 ``python script.py --var name=Ada``.
@@ -35,19 +38,26 @@ from pathlib import Path
 from typing import Any, Final, get_args
 
 from nauto import __version__
-from nauto.config import RunnerConfig, local_config
+from nauto.core.config import RunnerConfig, local_config
+from nauto.core.errors import ConfigError, InputError, NautoError, ParseError, ScriptError
+from nauto.core.events import RunEvent
+from nauto.core.results import JobResult, RunReport, Status
+from nauto.core.specs import BrowserSpec
+from nauto.engine.jobs import Job
 from nauto.engine.runner import Runner
-from nauto.errors import ConfigError, InputError, NautoError, ParseError, ScriptError
-from nauto.events import RunEvent
-from nauto.ir import ACTIONS, ALIASES, Workflow, action_name, templated_fields
-from nauto.jobs import Job
 from nauto.logconfig import configure_logging
-from nauto.parsers import Format, load, load_rows, read_text
-from nauto.results import JobResult, RunReport, Status
 from nauto.scripting.analyze import analyze
 from nauto.scripting.loader import choose_task, load_script
 from nauto.scripting.local import task_jobs
 from nauto.scripting.task import Task
+from nauto.workflows.ir import (
+    ACTIONS,
+    ALIASES,
+    Workflow,
+    dump_workflow,
+    templated_fields,
+)
+from nauto.workflows.parsers import Format, load, load_rows, read_text
 
 __all__ = ["main", "run_script_tasks"]
 
@@ -107,7 +117,15 @@ def _add_run_options(parser: argparse.ArgumentParser, *, script_only: bool = Fal
         "--fail-fast", action="store_true", help="stop starting jobs after a failure"
     )
     group = parser.add_argument_group("browser")
-    group.add_argument("--browser", choices=("chromium", "firefox", "webkit"))
+    group.add_argument(
+        "--browser",
+        action="append",
+        type=_browser,
+        default=[],
+        metavar="NAME",
+        help="chromium, chrome, msedge, firefox, webkit ...; repeat it to run everything in "
+        "each browser",
+    )
     group.add_argument("--channel", help="use an installed browser: chrome, msedge, ...")
     visibility = group.add_mutually_exclusive_group()
     visibility.add_argument("--headed", action="store_true", help="show the browser")
@@ -193,20 +211,25 @@ def _parser() -> argparse.ArgumentParser:
     new.add_argument("file", type=Path, metavar="FILE.py")
     new.add_argument("--force", action="store_true", help="overwrite an existing file")
 
-    submit = commands.add_parser("submit", help="run a script on a nauto job service")
+    submit = commands.add_parser("submit", help="run a script on a nauto cluster")
     submit.add_argument("file", type=Path, metavar="FILE.py")
     submit.add_argument(
         "--server",
         default=os.environ.get("NAUTO_SERVER", "http://127.0.0.1:5000"),
-        help="service URL (default: $NAUTO_SERVER or http://127.0.0.1:5000); the access "
+        help="gateway URL (default: $NAUTO_SERVER or http://127.0.0.1:5000); the access "
         "token is read from $NAUTO_API_TOKEN",
     )
     submit.add_argument("--task", metavar="NAME", help="the task to run (when there are several)")
     submit.add_argument("--var", action="append", type=_key_value, default=[], metavar="NAME=VALUE")
     submit.add_argument("--data", type=Path, metavar="FILE", help="CSV/TSV/JSON rows")
     submit.add_argument(
-        "--detach", action="store_true", help="print the task id and return at once"
+        "--browser",
+        action="append",
+        default=[],
+        metavar="NAME",
+        help="run in this browser (repeat for several); default: the cluster's",
     )
+    submit.add_argument("--detach", action="store_true", help="print the run id and return at once")
 
     compile_ = commands.add_parser("compile", help="print a workflow file as canonical JSON")
     compile_.add_argument("file", type=Path, metavar="FILE")
@@ -215,12 +238,85 @@ def _parser() -> argparse.ArgumentParser:
     actions = commands.add_parser("actions", help="list workflow actions or describe one")
     actions.add_argument("name", nargs="?", metavar="ACTION")
 
-    serve = commands.add_parser("serve", help="run the HTTP job service (needs nauto[server])")
+    mcp = commands.add_parser(
+        "mcp", help="run the MCP server: browser sessions as tools for AI agents (nauto[mcp])"
+    )
+    mcp.add_argument("--transport", choices=("stdio", "http"), default="stdio")
+    mcp.add_argument("--host", default="127.0.0.1", help="HTTP transport: address to listen on")
+    mcp.add_argument("--port", type=int, default=8931, help="HTTP transport: port")
+    mcp.add_argument(
+        "--token",
+        default=os.environ.get("NAUTO_MCP_TOKEN"),
+        help="HTTP transport: require 'Authorization: Bearer TOKEN' (default $NAUTO_MCP_TOKEN)",
+    )
+    mcp.add_argument("--browser", type=_browser, metavar="NAME", help="default browser")
+    mcp.add_argument("--headed", action="store_true", help="show the browser windows")
+    mcp.add_argument("--allow-code", action="store_true", help="enable run_script (Python)")
+    mcp.add_argument(
+        "--allow-evaluate", action="store_true", help="enable evaluate (page JavaScript)"
+    )
+    mcp.add_argument(
+        "--allow-path",
+        action="append",
+        type=Path,
+        default=[],
+        metavar="DIR",
+        help="a directory upload_file may read from; repeatable",
+    )
+    mcp.add_argument("--allow-host", action="append", default=[], metavar="PATTERN")
+    mcp.add_argument("--deny-host", action="append", default=[], metavar="PATTERN")
+    mcp.add_argument(
+        "--block-private-networks",
+        action="store_true",
+        help="keep pages away from private and local addresses",
+    )
+    mcp.add_argument("--max-sessions", type=int, default=8)
+    mcp.add_argument(
+        "--idle-timeout", type=float, default=900, metavar="S", help="close idle sessions"
+    )
+    mcp.add_argument("--artifacts", type=Path, metavar="DIR", help="where screenshots go")
+
+    serve = commands.add_parser(
+        "serve", help="run the cluster gateway: API, live view, web UI (nauto[cluster])"
+    )
     serve.add_argument("--host", default="127.0.0.1")
     serve.add_argument("--port", type=int, default=5000)
 
-    worker = commands.add_parser("worker", help="run a queue worker (needs nauto[server])")
-    worker.add_argument("--burst", action="store_true", help="exit when the queue is empty")
+    commands.add_parser("worker", help="run a cluster worker (nauto[cluster])")
+
+    docs = commands.add_parser(
+        "docs", help="print a reference generated from the code (api, actions, tools ...)"
+    )
+    docs.add_argument(
+        "name", nargs="?", metavar="NAME", help="the page to print; without it, list the pages"
+    )
+    docs.add_argument(
+        "--write", action="store_true", help="source checkout: regenerate skills/ and llms.txt"
+    )
+    docs.add_argument(
+        "--check", action="store_true", help="source checkout: fail if a generated file is stale"
+    )
+
+    skills = commands.add_parser("skills", help="list or install the agent skills")
+    skill_commands = skills.add_subparsers(dest="skills_command", required=True, metavar="ACTION")
+    skill_commands.add_parser("list", help="list the skills")
+    skill_commands.add_parser("path", help="print the directory the skills are in")
+    install = skill_commands.add_parser(
+        "install", help="copy the skills to .claude/skills/ of a project or of your home"
+    )
+    install.add_argument("names", nargs="*", metavar="SKILL", help="only these skills")
+    where = install.add_mutually_exclusive_group()
+    where.add_argument(
+        "--project",
+        type=Path,
+        metavar="DIR",
+        help="install into DIR/.claude/skills (default: the current directory)",
+    )
+    where.add_argument("--user", action="store_true", help="install into ~/.claude/skills")
+    where.add_argument("--dest", type=Path, metavar="DIR", help="install into DIR itself")
+    install.add_argument(
+        "--force", action="store_true", help="replace skill directories with other content"
+    )
     return parser
 
 
@@ -240,11 +336,35 @@ def _load_all(files: Sequence[Path], fmt: Format | None) -> list[Workflow]:
     return workflows
 
 
+def _browser(text: str) -> BrowserSpec:
+    try:
+        return BrowserSpec.parse(text)
+    except ConfigError as exc:
+        raise argparse.ArgumentTypeError(str(exc)) from None
+
+
+def _in_config(spec: BrowserSpec) -> bool:
+    """Whether ``RunnerConfig.browser``/``channel`` can say this browser."""
+    return spec.executable is None
+
+
+def _matrix(jobs: list[Job], args: argparse.Namespace) -> list[Job]:
+    """Every job in every ``--browser`` (jobs name their browser when there are several)."""
+    specs: list[BrowserSpec] = args.browser
+    if len(specs) > 1 or (specs and not _in_config(specs[0])):
+        return Job.across(jobs, specs)
+    return jobs
+
+
+def _browsers(config: RunnerConfig, args: argparse.Namespace) -> str:
+    specs = args.browser or [config.spec]
+    return ", ".join(spec.name for spec in specs)
+
+
 def _config(args: argparse.Namespace) -> RunnerConfig:
     overrides: dict[str, Any] = {
         key: getattr(args, key)
         for key in (
-            "browser",
             "channel",
             "concurrency",
             "pods",
@@ -261,6 +381,10 @@ def _config(args: argparse.Namespace) -> RunnerConfig:
         )
         if getattr(args, key, None) is not None
     }
+    if len(args.browser) == 1 and _in_config(args.browser[0]):
+        (spec,) = args.browser
+        overrides["browser"], overrides["channel"] = spec.browser, spec.channel
+        overrides["driver"] = spec.driver
     if args.headed:
         overrides["headless"] = False
     elif args.headless:
@@ -378,10 +502,13 @@ def write_junit(report: RunReport, path: Path) -> None:
         case = ET.SubElement(
             suite,
             "testcase",
-            classname=".".join(["nauto", *envs]),
+            classname=".".join(["nauto", *([job.browser] if job.browser else []), *envs]),
             name=job.name,
             time=f"{job.duration_ms / 1000:.3f}",
         )
+        if job.browser:
+            properties = ET.SubElement(case, "properties")
+            ET.SubElement(properties, "property", name="browser", value=job.browser)
         if job.status is Status.FAILED:
             reason = _failure_reason(job)
             failure = ET.SubElement(case, "failure", message=reason[:500])
@@ -402,21 +529,6 @@ def _write_reports(report: RunReport, args: argparse.Namespace) -> None:
         write_junit(report, args.junit)
 
 
-def dump_workflow(workflow: Workflow) -> dict[str, Any]:
-    """Canonical JSON form of a workflow: defaults omitted, ``action`` always present."""
-    data: dict[str, Any] = workflow.model_dump(
-        mode="json", exclude_defaults=True, exclude={"steps"}
-    )
-    data["steps"] = [
-        {
-            "action": action_name(type(step)),
-            **step.model_dump(mode="json", exclude_defaults=True, exclude={"action"}),
-        }
-        for step in workflow.steps
-    ]
-    return data
-
-
 def _signature(params: Sequence[Any]) -> str:
     return ", ".join(
         param.name if param.default is None else f"{param.name}={param.default}" for param in params
@@ -428,10 +540,11 @@ def _run_task(task: Task[..., Any], args: argparse.Namespace) -> int:
     config = _config(args)
     rows = load_rows(args.data) if args.data else None
     jobs = task_jobs(task, rows, inputs=dict(args.var), secrets=_secrets(args.secret))
+    jobs = _matrix(jobs, args)
     console = _Console(verbose=args.verbose, quiet=args.quiet)
     if not args.quiet:
         runs = f"{len(jobs)} runs" if len(jobs) > 1 else "1 run"
-        print(f"nauto: {task.name} ({runs}, {config.channel or config.browser})")
+        print(f"nauto: {task.name} ({runs}, {_browsers(config, args)})")
     report = asyncio.run(Runner(config, on_event=console).run(jobs, fail_fast=args.fail_fast))
     _print_report(report, config, args.quiet, live=True)
     _write_reports(report, args)
@@ -452,6 +565,7 @@ def _cmd_run(args: argparse.Namespace) -> int:
     secrets = _secrets(args.secret)
     rows = load_rows(args.data) if args.data else [{}]
     jobs = Job.matrix(workflows, rows, chain=args.chain, variables=variables, secrets=secrets)
+    jobs = _matrix(jobs, args)
     console = _Console(verbose=args.verbose, quiet=args.quiet)
     report = asyncio.run(Runner(config, on_event=console).run(jobs, fail_fast=args.fail_fast))
     _print_report(report, config, args.quiet, live=True)
@@ -523,6 +637,7 @@ def _cmd_submit(args: argparse.Namespace) -> int:
         task=args.task,
         inputs=dict(args.var),
         rows=load_rows(args.data) if args.data else None,
+        browsers=args.browser,
         follow=not args.detach,
     )
 
@@ -533,6 +648,35 @@ def _cmd_compile(args: argparse.Namespace) -> int:
     workflows = load(args.file, format=args.format)
     document = {"workflows": [dump_workflow(workflow) for workflow in workflows]}
     print(json.dumps(document, indent=2, ensure_ascii=False))
+    return EXIT_OK
+
+
+def _cmd_mcp(args: argparse.Namespace) -> int:
+    try:
+        from nauto.mcp.server import ServerOptions, serve
+    except ImportError as exc:
+        raise ConfigError(
+            f"the MCP server needs the 'mcp' extra ({exc.name} is missing)",
+            hint="pip install 'nauto[mcp]'",
+        ) from None
+    from nauto.core.config import NetworkPolicy
+
+    options = ServerOptions(
+        browser=args.browser.name if args.browser else None,
+        headed=args.headed,
+        allow_code=args.allow_code,
+        allow_evaluate=args.allow_evaluate,
+        allow_paths=tuple(args.allow_path),
+        network=NetworkPolicy(
+            allow_hosts=tuple(args.allow_host),
+            deny_hosts=tuple(args.deny_host),
+            block_private_networks=args.block_private_networks,
+        ),
+        max_sessions=args.max_sessions,
+        idle_timeout=args.idle_timeout or None,
+        artifacts_dir=args.artifacts,
+    )
+    serve(options, transport=args.transport, host=args.host, port=args.port, token=args.token)
     return EXIT_OK
 
 
@@ -564,17 +708,79 @@ def _cmd_actions(args: argparse.Namespace) -> int:
 
 
 def _cmd_server(args: argparse.Namespace) -> int:
-    try:
-        from nauto.server import cli as server_cli
-    except ImportError as exc:  # pragma: no cover - depends on installed extras
+    import importlib.util
+
+    needed = ["redis", "starlette", "uvicorn"] if args.command == "serve" else ["redis"]
+    missing = [name for name in needed if importlib.util.find_spec(name) is None]
+    if missing:  # pragma: no cover - depends on installed extras
         print(
-            f"the job service needs the 'server' extra, e.g. pip install '.[server]' ({exc})",
+            "the cluster needs the 'cluster' extra: pip install 'nauto[cluster]' "
+            f"({', '.join(missing)} missing)",
             file=sys.stderr,
         )
         return EXIT_INVALID
+    from nauto.cluster import cli as cluster_cli
+
     if args.command == "serve":
-        return server_cli.serve(host=args.host, port=args.port)
-    return server_cli.work(burst=args.burst)
+        return cluster_cli.serve(host=args.host, port=args.port)
+    return cluster_cli.work()
+
+
+def _cmd_docs(args: argparse.Namespace) -> int:
+    from nauto import docgen
+
+    if args.write or args.check:
+        root = docgen.source_root()
+        if root is None:
+            print("--write and --check work in a nauto source checkout", file=sys.stderr)
+            return EXIT_INVALID
+        if args.check:
+            stale = docgen.stale(root)
+            for path in stale:
+                print(f"stale: {path.relative_to(root).as_posix()}", file=sys.stderr)
+            if stale:
+                print("run: nauto docs --write", file=sys.stderr)
+            return EXIT_FAILED if stale else EXIT_OK
+        for path in docgen.write(root):
+            print(f"wrote {path.relative_to(root).as_posix()}")
+        return EXIT_OK
+    if args.name is None:
+        width = max(len(name) for name in docgen.PAGES)
+        for name, page in docgen.PAGES.items():
+            print(f"{name:<{width}}  {page.summary}")
+        return EXIT_OK
+    if args.name not in docgen.PAGES:
+        print(f"unknown page {args.name!r}; one of: {', '.join(docgen.PAGES)}", file=sys.stderr)
+        return EXIT_INVALID
+    if args.name == "tools":
+        import importlib.util
+
+        if importlib.util.find_spec("mcp") is None:  # pragma: no cover - extras
+            print("the tools page needs the 'mcp' extra: pip install 'nauto[mcp]'", file=sys.stderr)
+            return EXIT_INVALID
+    sys.stdout.write(docgen.PAGES[args.name].build())
+    return EXIT_OK
+
+
+def _cmd_skills(args: argparse.Namespace) -> int:
+    from nauto import skills
+
+    if args.skills_command == "path":
+        print(skills.skills_dir())
+        return EXIT_OK
+    if args.skills_command == "list":
+        for skill in skills.read_skills():
+            print(f"{skill.name}: {skill.description}")
+        return EXIT_OK
+    if args.dest is not None:
+        destination = args.dest
+    elif args.user:
+        destination = Path.home() / ".claude" / "skills"
+    else:
+        destination = (args.project or Path.cwd()) / ".claude" / "skills"
+    for skill, state in skills.install(destination, args.names, force=args.force):
+        print(f"{state:<9} {skill.name} -> {destination / skill.name}")
+    return EXIT_OK
 
 
 _COMMANDS: Final[dict[str, Callable[[argparse.Namespace], int]]] = {
@@ -584,8 +790,11 @@ _COMMANDS: Final[dict[str, Callable[[argparse.Namespace], int]]] = {
     "submit": _cmd_submit,
     "compile": _cmd_compile,
     "actions": _cmd_actions,
+    "mcp": _cmd_mcp,
     "serve": _cmd_server,
     "worker": _cmd_server,
+    "docs": _cmd_docs,
+    "skills": _cmd_skills,
 }
 
 
@@ -607,6 +816,8 @@ def _guarded(action: Callable[[], int]) -> int:
         return action()
     except (ParseError, ConfigError, InputError, ScriptError) as exc:
         print(f"error: {exc}", file=sys.stderr)
+        if exc.hint:
+            print(f"hint: {exc.hint}", file=sys.stderr)
         return EXIT_INVALID
     except NautoError as exc:
         print(f"error: {exc}", file=sys.stderr)

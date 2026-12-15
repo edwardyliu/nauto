@@ -163,7 +163,9 @@ log("not reached")
     steps = result.workflows[0].steps
     assert result.status is Status.FAILED
     assert [s.status for s in steps[1:6]] == [Status.IGNORED] * 5
-    assert "Timeout" in (steps[1].error or "")
+    assert "timed out after 0.3s" in (steps[1].error or "")
+    assert steps[1].code == "ELEMENT_NOT_FOUND"
+    assert steps[1].hint is not None
     assert (steps[2].error or "").startswith("assertion failed:")
     assert "does not match '*/other.html'" in (steps[3].error or "")
     assert steps[6].status is Status.FAILED

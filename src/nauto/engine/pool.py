@@ -22,12 +22,14 @@ import contextlib
 import logging
 from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass, field
-from typing import Generic
+from typing import TypeVar
 
-from nauto.engine.backend import BrowserT
-from nauto.errors import BrowserLaunchError
+from nauto.core.errors import BrowserLaunchError
+from nauto.drivers.base import BrowserHandle
 
-__all__ = ["BrowserPool", "Lease", "PoolStats"]
+__all__ = ["BrowserPool", "BrowserT", "Lease", "PoolStats"]
+
+BrowserT = TypeVar("BrowserT", bound=BrowserHandle)
 
 logger = logging.getLogger("nauto.pool")
 
@@ -41,7 +43,7 @@ class PoolStats:
 
 
 @dataclass(eq=False)
-class _Pod(Generic[BrowserT]):
+class _Pod[BrowserT: BrowserHandle]:
     browser: BrowserT
     slot: int
     active: int = 0
@@ -51,7 +53,7 @@ class _Pod(Generic[BrowserT]):
 
 
 @dataclass(eq=False)
-class _Slot(Generic[BrowserT]):
+class _Slot[BrowserT: BrowserHandle]:
     index: int
     pod: _Pod[BrowserT] | None = None
     launch: asyncio.Future[_Pod[BrowserT]] | None = None
@@ -59,7 +61,7 @@ class _Slot(Generic[BrowserT]):
 
 
 @dataclass(eq=False)
-class Lease(Generic[BrowserT]):
+class Lease[BrowserT: BrowserHandle]:
     """Permission to open one context in :attr:`browser` until released."""
 
     browser: BrowserT
@@ -73,7 +75,7 @@ class Lease(Generic[BrowserT]):
         self.healthy = False
 
 
-class BrowserPool(Generic[BrowserT]):
+class BrowserPool[BrowserT: BrowserHandle]:
     def __init__(
         self,
         launch: Callable[[], Awaitable[BrowserT]],
@@ -97,6 +99,11 @@ class BrowserPool(Generic[BrowserT]):
         self.stats = PoolStats()
 
     # ------------------------------------------------------------ public API
+    @property
+    def closed(self) -> bool:
+        """Whether :meth:`close` has been called."""
+        return self._closed
+
     @property
     def active(self) -> int:
         """Leases currently held."""

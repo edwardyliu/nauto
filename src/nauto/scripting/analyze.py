@@ -1,6 +1,6 @@
 """Static analysis of Python scripts: tasks, inputs and syntax errors without running them.
 
-The job service never runs a script to find out what it contains: listing, checking and
+The cluster never runs a script to find out what it contains: listing, checking and
 validating requests all use this module, which only builds a syntax tree
 (:func:`ast.parse`) and reads it. A task is found when a **top-level** function is
 decorated with ``@nauto.task`` (or ``@task`` imported from ``nauto``), with or without
@@ -14,7 +14,7 @@ import ast
 from dataclasses import dataclass
 from typing import Any, Final
 
-from nauto.errors import ParseError, ScriptError
+from nauto.core.errors import ParseError, ScriptError
 from nauto.scripting.task import TASK_NAME
 
 __all__ = ["MAX_SOURCE_BYTES", "ParamInfo", "ScriptInfo", "TaskInfo", "analyze"]
@@ -69,7 +69,7 @@ class TaskInfo:
         return next((param for param in self.params if param.name == name), None)
 
     def check_inputs(self, names: set[str], rows: list[set[str]] | None = None) -> None:
-        """Raise :class:`~nauto.errors.ScriptError` for unknown inputs or required inputs
+        """Raise :class:`~nauto.core.errors.ScriptError` for unknown inputs or required inputs
         missing from ``names`` and from any row."""
         known = {param.name for param in self.params}
         every = [names | row for row in rows] if rows else [names]
@@ -125,7 +125,7 @@ class ScriptInfo:
 
 
 def analyze(source: str, *, filename: str = "<script>") -> ScriptInfo:
-    """Find the tasks of a script. Raises :class:`~nauto.errors.ParseError` (with line and
+    """Find the tasks of a script. Raises :class:`~nauto.core.errors.ParseError` (with line and
     column) for syntax errors and invalid task definitions."""
     if len(source.encode("utf-8", errors="replace")) > MAX_SOURCE_BYTES:
         raise ParseError(f"the script is larger than {MAX_SOURCE_BYTES} bytes", source=filename)

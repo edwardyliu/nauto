@@ -17,7 +17,7 @@ Write a task::
 
 Run it: ``python search.py`` or ``nauto run search.py`` (a browser window opens), from
 Python with ``nauto.run(search, {"query": "nauto"})`` (one dict per run: pass a list to
-run many in parallel), or on the job service, unchanged, with ``nauto submit search.py``.
+run many in parallel), or on the cluster, unchanged, with ``nauto submit search.py``.
 
 Outside tasks, ``with nauto.browser() as browser:`` opens a session directly. JSON, XML
 and CSV workflows (``nauto.load``) and the async :class:`Runner` remain available.
@@ -32,7 +32,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from importlib.metadata import PackageNotFoundError, version
 from typing import Any, NoReturn, overload
 
-from nauto.automation.aio import (
+from nauto.api.aio import (
     AsyncBrowser,
     AsyncElement,
     AsyncFrame,
@@ -40,36 +40,44 @@ from nauto.automation.aio import (
     Response,
     each,
 )
-from nauto.automation.standalone import async_browser, browser
-from nauto.automation.sync import Browser, Element, Frame, Page
-from nauto.config import NetworkPolicy, RunnerConfig
-from nauto.engine.runner import Runner
-from nauto.errors import (
+from nauto.api.expect import expect
+from nauto.api.sync import Browser, Element, Frame, Page
+from nauto.core.capabilities import Capabilities, Capability
+from nauto.core.config import NetworkPolicy, RunnerConfig
+from nauto.core.errors import (
     ActionError,
     BrowserCrashedError,
     BrowserLaunchError,
     CheckError,
     ConfigError,
+    ErrorCode,
     InputError,
     NautoError,
     ParseError,
     PolicyViolationError,
     ScriptError,
+    SessionError,
     TaskCancelledError,
     TaskFailedError,
     TemplateError,
     TimeoutError,
+    UnsupportedError,
 )
-from nauto.events import EventHandler, RunEvent
-from nauto.ir import ACTIONS, Step, Workflow
-from nauto.jobs import Job, TaskRun, WorkflowRun
-from nauto.parsers import Limits, load, load_rows, loads
-from nauto.results import Artifact, JobResult, RunReport, Status, StepResult, WorkflowResult
+from nauto.core.events import EventHandler, RunEvent
+from nauto.core.locators import Locator
+from nauto.core.results import Artifact, JobResult, RunReport, Status, StepResult, WorkflowResult
+from nauto.core.specs import BrowserSpec
+from nauto.engine.jobs import Job, TaskRun, WorkflowRun
+from nauto.engine.manager import ManagedSession, SessionManager
+from nauto.engine.runner import Runner
+from nauto.engine.standalone import async_browser, browser, connect
 from nauto.scripting.loader import load_script
 from nauto.scripting.local import ensure_no_running_loop, run_task
 from nauto.scripting.log import log
 from nauto.scripting.secrets import secret
 from nauto.scripting.task import Task, task
+from nauto.workflows.ir import ACTIONS, Step, Workflow
+from nauto.workflows.parsers import Limits, load, load_rows, loads
 
 __all__ = [
     "ACTIONS",
@@ -82,15 +90,21 @@ __all__ = [
     "Browser",
     "BrowserCrashedError",
     "BrowserLaunchError",
+    "BrowserSpec",
+    "Capabilities",
+    "Capability",
     "CheckError",
     "ConfigError",
     "Element",
+    "ErrorCode",
     "EventHandler",
     "Frame",
     "InputError",
     "Job",
     "JobResult",
     "Limits",
+    "Locator",
+    "ManagedSession",
     "NautoError",
     "NetworkPolicy",
     "Page",
@@ -102,6 +116,8 @@ __all__ = [
     "Runner",
     "RunnerConfig",
     "ScriptError",
+    "SessionError",
+    "SessionManager",
     "Status",
     "Step",
     "StepResult",
@@ -111,13 +127,16 @@ __all__ = [
     "TaskRun",
     "TemplateError",
     "TimeoutError",
+    "UnsupportedError",
     "Workflow",
     "WorkflowResult",
     "WorkflowRun",
     "__version__",
     "async_browser",
     "browser",
+    "connect",
     "each",
+    "expect",
     "load",
     "load_rows",
     "load_script",
@@ -150,6 +169,7 @@ def run(
     secrets: Mapping[str, str] | None = None,
     config: RunnerConfig | None = None,
     on_event: EventHandler | None = None,
+    browsers: Sequence[BrowserSpec | str] | None = None,
     **settings: Any,
 ) -> RunReport: ...
 
@@ -162,6 +182,7 @@ def run(
     config: RunnerConfig | None = None,
     fail_fast: bool = False,
     on_event: EventHandler | None = None,
+    browsers: Sequence[BrowserSpec | str] | None = None,
 ) -> RunReport: ...
 
 
@@ -177,6 +198,7 @@ def run(
     secrets: Mapping[str, str] | None = None,
     config: RunnerConfig | None = None,
     on_event: EventHandler | None = None,
+    browsers: Sequence[BrowserSpec | str] | None = None,
     **settings: Any,
 ) -> RunReport:
     """Run a task (or workflows) locally, wait for everything and return the report.
@@ -194,6 +216,10 @@ def run(
     **Workflows or jobs** (from :func:`load`, :class:`Job`): run with ``config``
     (default :class:`RunnerConfig`, headless) as before.
 
+    ``browsers`` runs everything in each browser (``["chrome", "firefox", "webkit"]``);
+    results then say which browser each run used (``JobResult.browser``) and job names end
+    in ``@<browser>``.
+
     ``on_event`` receives live :class:`RunEvent` objects. Inside async code use
     :class:`Runner` instead.
     """
@@ -208,13 +234,19 @@ def run(
             secrets=secrets,
             config=config,
             on_event=on_event,
+            browsers=browsers,
             **settings,
         )
     if rows is not None or inputs is not None or settings:
         raise TypeError("rows, inputs and runner settings apply to tasks; pass config=")
     ensure_no_running_loop("nauto.run()")
     runner = Runner(config, on_event=on_event)
-    return asyncio.run(runner.run(target, fail_fast=fail_fast))
+    jobs: list[Job | Workflow] = list(target)
+    if browsers:
+        jobs = list(
+            Job.across([item if isinstance(item, Job) else Job.of(item) for item in jobs], browsers)
+        )
+    return asyncio.run(runner.run(jobs, fail_fast=fail_fast))
 
 
 def main(

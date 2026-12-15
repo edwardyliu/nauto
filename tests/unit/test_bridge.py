@@ -9,9 +9,9 @@ from collections.abc import Iterator
 
 import pytest
 
-from nauto.automation.bridge import Bridge, LoopThread
-from nauto.errors import TaskCancelledError
-from nauto.errors import TimeoutError as NautoTimeoutError
+from nauto.api.bridge import Bridge, LoopThread
+from nauto.core.errors import TaskCancelledError
+from nauto.core.errors import TimeoutError as NautoTimeoutError
 
 
 @pytest.fixture

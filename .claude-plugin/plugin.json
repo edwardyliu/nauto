@@ -1,0 +1,17 @@
+{
+  "name": "nauto",
+  "version": "3.0.0",
+  "description": "Browser automation and cross-browser testing with nauto: skills for writing scripts and pytest tests, driving browsers through MCP, and running the nauto cluster, plus the nauto MCP server.",
+  "author": {
+    "name": "Edward Y. Liu"
+  },
+  "homepage": "https://github.com/edwardyliu/nauto",
+  "repository": "https://github.com/edwardyliu/nauto",
+  "keywords": ["browser-automation", "testing", "cross-browser", "playwright", "webdriver", "mcp"],
+  "mcpServers": {
+    "nauto": {
+      "command": "nauto",
+      "args": ["mcp", "--block-private-networks"]
+    }
+  }
+}

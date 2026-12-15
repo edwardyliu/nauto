@@ -1,41 +1,54 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Awaitable, Callable
 
 import pytest
 
+from nauto.core.errors import BrowserLaunchError
+from nauto.core.options import LaunchOptions
+from nauto.core.specs import BrowserSpec
+from nauto.drivers.fake import FakeBrowser
 from nauto.engine.pool import BrowserPool, Lease
-from nauto.errors import BrowserLaunchError
-from tests.support import FakeBackend, FakeBrowser
+from tests.support import FakeDriver
 
 
 def make_pool(
-    backend: FakeBackend, *, pods: int = 2, capacity: int = 2, recycle: int | None = None
+    driver: FakeDriver, *, pods: int = 2, capacity: int = 2, recycle: int | None = None
 ) -> BrowserPool[FakeBrowser]:
-    return BrowserPool(backend.launch, pods=pods, contexts_per_pod=capacity, recycle_after=recycle)
+    return BrowserPool(
+        launcher(driver), pods=pods, contexts_per_pod=capacity, recycle_after=recycle
+    )
+
+
+def launcher(driver: FakeDriver) -> Callable[[], Awaitable[FakeBrowser]]:
+    async def launch() -> FakeBrowser:
+        return await driver.launch(BrowserSpec(), LaunchOptions())
+
+    return launch
 
 
 async def test_lazy_packed_launches() -> None:
-    backend = FakeBackend()
-    pool = make_pool(backend)
-    assert backend.browsers == []
+    driver = FakeDriver()
+    pool = make_pool(driver)
+    assert driver.browsers == []
     first, second = await asyncio.gather(pool.acquire(), pool.acquire())
-    assert len(backend.browsers) == 1, "two leases fit in one pod"
+    assert len(driver.browsers) == 1, "two leases fit in one pod"
     assert first.browser is second.browser
     third = await pool.acquire()
-    assert len(backend.browsers) == 2
+    assert len(driver.browsers) == 2
     assert third.browser is not first.browser
     for lease in (first, second, third):
         await pool.release(lease)
     await pool.close()
-    assert all(browser.closed for browser in backend.browsers)
+    assert all(browser.closed for browser in driver.browsers)
 
 
 async def test_concurrent_acquires_share_one_slow_launch() -> None:
-    backend = FakeBackend(launch_delay=0.05)
-    pool = make_pool(backend, pods=3, capacity=4)
+    driver = FakeDriver(launch_delay=0.05)
+    pool = make_pool(driver, pods=3, capacity=4)
     leases = await asyncio.gather(*(pool.acquire() for _ in range(4)))
-    assert len(backend.browsers) == 1
+    assert len(driver.browsers) == 1
     assert pool.active == 4
     for lease in leases:
         await pool.release(lease)
@@ -43,7 +56,7 @@ async def test_concurrent_acquires_share_one_slow_launch() -> None:
 
 
 async def test_waits_for_capacity() -> None:
-    pool = make_pool(FakeBackend(), pods=1, capacity=1)
+    pool = make_pool(FakeDriver(), pods=1, capacity=1)
     held = await pool.acquire()
     waiter = asyncio.create_task(pool.acquire())
     await asyncio.sleep(0.02)
@@ -56,8 +69,8 @@ async def test_waits_for_capacity() -> None:
 
 
 async def test_recycling_closes_old_browser_and_launches_a_new_one() -> None:
-    backend = FakeBackend()
-    pool = make_pool(backend, pods=1, capacity=2, recycle=2)
+    driver = FakeDriver()
+    pool = make_pool(driver, pods=1, capacity=2, recycle=2)
     a = await pool.acquire()
     b = await pool.acquire()  # second lease: pod reaches its quota and retires
     c_task = asyncio.create_task(pool.acquire())
@@ -76,8 +89,8 @@ async def test_recycling_closes_old_browser_and_launches_a_new_one() -> None:
 
 
 async def test_crashed_browser_is_replaced() -> None:
-    backend = FakeBackend()
-    pool = make_pool(backend, pods=1, capacity=2)
+    driver = FakeDriver()
+    pool = make_pool(driver, pods=1, capacity=2)
     lease = await pool.acquire()
     lease.browser.connected = False
     lease.mark_unhealthy()
@@ -85,14 +98,14 @@ async def test_crashed_browser_is_replaced() -> None:
     fresh = await pool.acquire()
     assert fresh.browser is not lease.browser
     assert pool.stats.crashed == 1
-    assert len(backend.browsers) == 2
+    assert len(driver.browsers) == 2
     await pool.release(fresh)
     await pool.close()
 
 
 async def test_disconnected_pod_is_detected_on_acquire() -> None:
-    backend = FakeBackend()
-    pool = make_pool(backend, pods=1, capacity=2)
+    driver = FakeDriver()
+    pool = make_pool(driver, pods=1, capacity=2)
     lease = await pool.acquire()
     await pool.release(lease)
     lease.browser.connected = False  # died while idle
@@ -103,8 +116,8 @@ async def test_disconnected_pod_is_detected_on_acquire() -> None:
 
 
 async def test_launch_failure_reaches_every_waiter_and_slot_recovers() -> None:
-    backend = FakeBackend(launch_failures=1, launch_delay=0.02)
-    pool = make_pool(backend, pods=1, capacity=3)
+    driver = FakeDriver(launch_failures=1, launch_delay=0.02)
+    pool = make_pool(driver, pods=1, capacity=3)
     results = await asyncio.gather(*(pool.acquire() for _ in range(3)), return_exceptions=True)
     assert all(isinstance(result, BrowserLaunchError) for result in results)
     lease = await pool.acquire()
@@ -114,8 +127,8 @@ async def test_launch_failure_reaches_every_waiter_and_slot_recovers() -> None:
 
 
 async def test_cancelled_waiter_returns_its_reservation() -> None:
-    backend = FakeBackend(launch_delay=0.05)
-    pool = make_pool(backend, pods=1, capacity=1)
+    driver = FakeDriver(launch_delay=0.05)
+    pool = make_pool(driver, pods=1, capacity=1)
     first = asyncio.create_task(pool.acquire())
     await asyncio.sleep(0.01)
     first.cancel()
@@ -128,7 +141,7 @@ async def test_cancelled_waiter_returns_its_reservation() -> None:
 
 
 async def test_close_rejects_new_work() -> None:
-    pool = make_pool(FakeBackend())
+    pool = make_pool(FakeDriver())
     await pool.close()
     with pytest.raises(BrowserLaunchError, match="closed"):
         await pool.acquire()
@@ -136,4 +149,4 @@ async def test_close_rejects_new_work() -> None:
 
 def test_invalid_sizes() -> None:
     with pytest.raises(ValueError, match="at least 1"):
-        BrowserPool(FakeBackend().launch, pods=0, contexts_per_pod=1)
+        BrowserPool(launcher(FakeDriver()), pods=0, contexts_per_pod=1)

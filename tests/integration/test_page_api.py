@@ -115,7 +115,15 @@ def reading(page: nauto.Page, base: str) -> dict[str, Any]:
     assert page.attr("#report", "href") == "report.csv"
     assert page.attrs(".product", "data-sku") == ["A1", "B2", "C3"]
     assert "<h2>Mug</h2>" in page.html("[data-sku=C3]")
-    assert page.get_by_text("Kettle", exact=True).text() == "Kettle"
+    # Selectors are strict: "Kettle" is both a product heading and a table cell.
+    with pytest.raises(nauto.ActionError) as ambiguous:
+        page.get_by_text("Kettle", exact=True).text()
+    assert ambiguous.value.code == "AMBIGUOUS_LOCATOR"
+    assert str(ambiguous.value).startswith("text text='Kettle': matches 2 elements")
+    assert ambiguous.value.details["count"] == 2
+    assert page.get_by_text("Kettle", exact=True).first.text() == "Kettle"
+    assert page.find(".product").nth(1).find("h2").text() == "Kettle"
+    assert page.find(".product").filter(has_text="Mug").attr("data-sku") == "C3"
     assert page.get_by_test_id("nothing").exists() is False
     return {
         "texts": page.texts(".product h2"),

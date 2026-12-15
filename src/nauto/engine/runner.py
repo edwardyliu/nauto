@@ -24,8 +24,8 @@ Failure handling
 
 Observability
 -------------
-``on_event`` receives :class:`~nauto.events.RunEvent` objects as jobs progress (see
-:mod:`nauto.events`). With ``live_view_interval`` set, a frame task per job sends JPEG
+``on_event`` receives :class:`~nauto.core.events.RunEvent` objects as jobs progress (see
+:mod:`nauto.core.events`). With ``live_view_interval`` set, a frame task per job sends JPEG
 screenshots of the page as ``frame`` events, plus a final one before the context closes.
 """
 
@@ -36,23 +36,27 @@ import contextlib
 import logging
 import time
 from collections.abc import AsyncGenerator, AsyncIterator, Iterable, Sequence
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from types import TracebackType
 from typing import Any, Final, Self
 
-from nauto.config import RunnerConfig
-from nauto.engine.artifacts import ArtifactStore
-from nauto.engine.backend import Backend, Session
-from nauto.engine.executor import Executor, JobState, WorkflowRecorder, describe_error
-from nauto.engine.network import NetworkGuard
+from nauto.core.artifacts import ArtifactStore
+from nauto.core.config import RunnerConfig
+from nauto.core.errors import BrowserCrashedError, BrowserLaunchError, describe_error
+from nauto.core.events import EventEmitter, EventHandler, JobEvents
+from nauto.core.network import NetworkGuard
+from nauto.core.redact import Redactor
+from nauto.core.results import JobResult, RunReport, Status, WorkflowResult
+from nauto.core.specs import BrowserSpec
+from nauto.drivers import get_driver
+from nauto.drivers.base import Driver
+from nauto.engine.executor import Executor, JobState, WorkflowRecorder
+from nauto.engine.jobs import Job, TaskRun
 from nauto.engine.pool import BrowserPool, Lease
-from nauto.engine.redact import Redactor
+from nauto.engine.sessions import Browsers, Session
 from nauto.engine.tasks import TaskExecutor, TaskRecorder
-from nauto.errors import BrowserCrashedError, BrowserLaunchError
-from nauto.events import EventEmitter, EventHandler, JobEvents
-from nauto.ir import Workflow
-from nauto.jobs import Job, TaskRun
-from nauto.results import JobResult, RunReport, Status, WorkflowResult
+from nauto.workflows.ir import Workflow
 
 __all__ = ["Runner"]
 
@@ -61,6 +65,15 @@ logger = logging.getLogger("nauto.runner")
 _SESSION_CLOSE_TIMEOUT: Final = 10.0
 _FRAME_TIMEOUT: Final = 5.0
 _TRACE_TIMEOUT: Final = 30.0
+
+
+@dataclass(eq=False)
+class _Fleet:
+    """The pods of one browser spec."""
+
+    browsers: Browsers
+    pool: BrowserPool[Any]
+    started: bool = False
 
 
 def _now() -> datetime:
@@ -84,20 +97,53 @@ class Runner:
         self,
         config: RunnerConfig | None = None,
         *,
-        backend: Backend[Any] | None = None,
+        driver: Driver | None = None,
         on_event: EventHandler | None = None,
     ) -> None:
         self.config = config or RunnerConfig()
         self._events = EventEmitter(on_event)
-        if backend is None:
-            from nauto.engine.playwright_backend import PlaywrightBackend
-
-            backend = PlaywrightBackend(self.config)
-        self._backend: Backend[Any] = backend
+        self._driver = driver
+        self._drivers: dict[str, Driver] = {}
+        self._fleets: dict[BrowserSpec, _Fleet] = {}
+        self._fleet_lock = asyncio.Lock()
+        self._started_up = False
+        self._default = self._new_fleet(self.config.spec)  # validates the configuration now
         guard = NetworkGuard(self.config.network)
         self._executor = Executor(self.config, guard)
         self._tasks = TaskExecutor(self.config, guard)
-        self._pool: BrowserPool[Any] | None = None
+
+    def _driver_for(self, spec: BrowserSpec) -> Driver:
+        if self._driver is not None:
+            return self._driver
+        driver = self._drivers.get(spec.driver)
+        if driver is None:
+            driver = self._drivers[spec.driver] = get_driver(spec.driver)
+        return driver
+
+    def _new_fleet(self, spec: BrowserSpec) -> _Fleet:
+        browsers = Browsers(self.config, self._driver_for(spec), spec=spec, owns_driver=False)
+        fleet = _Fleet(
+            browsers,
+            BrowserPool(
+                browsers.launch,
+                pods=self.config.pod_count,
+                contexts_per_pod=self.config.contexts_per_pod,
+                recycle_after=self.config.recycle_after,
+            ),
+        )
+        self._fleets[spec] = fleet
+        return fleet
+
+    async def _fleet(self, spec: BrowserSpec | None) -> _Fleet:
+        """The pods for ``spec`` (the runner's browser when ``None``), started on first use."""
+        async with self._fleet_lock:
+            fleet = self._fleets.get(spec or self.config.spec) or self._new_fleet(
+                spec or self.config.spec
+            )
+            if not fleet.started:
+                await fleet.browsers.start()
+                fleet.started = True
+            return fleet
 
     # ------------------------------------------------------------ lifecycle
     async def __aenter__(self) -> Self:
@@ -114,29 +160,39 @@ class Runner:
 
     @property
     def pool(self) -> BrowserPool[Any] | None:
-        """The pod pool while the runner is started (exposes ``stats``)."""
-        return self._pool
+        """The pod pool of the runner's own browser while it is started (``stats``)."""
+        return self._default.pool if self._started_up else None
+
+    def pools(self) -> dict[str, BrowserPool[Any]]:
+        """The pod pool of every browser used so far, by browser name."""
+        return {spec.name: fleet.pool for spec, fleet in self._fleets.items() if fleet.started}
 
     async def start(self) -> None:
-        """Start the browser backend. Pods themselves launch lazily."""
-        if self._pool is not None:
+        """Start the browser driver. Pods themselves launch lazily, per browser."""
+        if self._started_up:
             return
-        await self._backend.start()
-        self._pool = BrowserPool(
-            self._backend.launch,
-            pods=self.config.pod_count,
-            contexts_per_pod=self.config.contexts_per_pod,
-            recycle_after=self.config.recycle_after,
-        )
+        if self._default.pool.closed:
+            self._fleets.clear()
+            self._default = self._new_fleet(self.config.spec)
+        await self._fleet(None)
+        self._started_up = True
 
     async def close(self) -> None:
-        """Close every browser and stop the backend (idempotent)."""
-        pool, self._pool = self._pool, None
+        """Close every browser and stop the drivers (idempotent)."""
+        if not self._started_up:
+            return
+        self._started_up = False
         try:
-            if pool is not None:
-                await pool.close()
+            for fleet in list(self._fleets.values()):
+                try:
+                    await fleet.pool.close()
+                finally:
+                    if fleet.started:
+                        await fleet.browsers.stop()
         finally:
-            await self._backend.stop()
+            drivers = [self._driver] if self._driver is not None else list(self._drivers.values())
+            for driver in drivers:
+                await driver.stop()
 
     # ------------------------------------------------------------ running
     async def run(self, jobs: Iterable[Job | Workflow], *, fail_fast: bool = False) -> RunReport:
@@ -168,7 +224,7 @@ class Runner:
         Wrap in :func:`contextlib.aclosing` if you may stop iterating early, so in-flight
         jobs are cancelled and cleaned up promptly.
         """
-        if self._pool is None:
+        if not self._started_up:
             raise RuntimeError("start the runner first (use 'async with Runner(...)')")
         job_list = [_as_job(item) for item in jobs]
         async with contextlib.aclosing(self._stream(job_list, fail_fast)) as stream:
@@ -177,7 +233,7 @@ class Runner:
 
     @contextlib.asynccontextmanager
     async def _started(self) -> AsyncIterator[None]:
-        if self._pool is not None:
+        if self._started_up:
             yield
             return
         await self.start()
@@ -236,7 +292,7 @@ class Runner:
     async def run_job(self, job: Job) -> JobResult:
         """Run one job, retrying infrastructure failures (and failures, up to the job's
         ``retries``). Never raises for job failures."""
-        if self._pool is None:
+        if not self._started_up:
             raise RuntimeError("start the runner first (use 'async with Runner(...)')")
         started, clock = _now(), time.perf_counter()
         attempt = crashes = failures = 0
@@ -259,6 +315,7 @@ class Runner:
                 result = JobResult(
                     job_id=job.id,
                     name=job.label,
+                    browser=(job.browser or self.config.spec).name,
                     status=Status.FAILED,
                     attempts=attempt,
                     started_at=started,
@@ -293,13 +350,13 @@ class Runner:
         )
 
     async def _attempt(self, job: Job, attempt: int, started: datetime, clock: float) -> JobResult:
-        if self._pool is None:
-            raise RuntimeError("the runner is not started")
+        fleet = await self._fleet(job.browser)
+        browser = fleet.browsers.spec.name
         redact = Redactor(job.secrets.values())
         events = JobEvents(self._events, job.id, job.label)
         timeout = job.timeout if job.timeout is not None else self.config.job_timeout
-        async with self._pool.lease() as lease:
-            session = await self._open_session(lease, downloads=job.runs_tasks)
+        async with fleet.pool.lease() as lease:
+            session = await self._open_session(fleet, lease, downloads=job.runs_tasks)
             state = JobState(
                 redact=redact,
                 artifacts=ArtifactStore(self.config.artifacts_dir, job.id),
@@ -328,7 +385,7 @@ class Runner:
                         recorders.append(recorder)
                         await self._executor.run_workflow(
                             run,
-                            session.driver,
+                            session,
                             state,
                             recorder,
                             job_variables=job_variables,
@@ -369,6 +426,7 @@ class Runner:
         result = JobResult(
             job_id=job.id,
             name=job.label,
+            browser=browser,
             status=Status.FAILED if failed else Status.PASSED,
             attempts=attempt,
             started_at=started,
@@ -447,9 +505,12 @@ class Runner:
         except Exception as exc:  # noqa: BLE001 - a trace is a debugging aid, never fatal
             logger.warning("could not save the trace: %s", describe_error(exc))
 
-    async def _open_session(self, lease: Lease[Any], *, downloads: bool = False) -> Session:
+    @staticmethod
+    async def _open_session(
+        fleet: _Fleet, lease: Lease[Any], *, downloads: bool = False
+    ) -> Session:
         try:
-            return await self._backend.open_session(lease.browser, downloads=downloads)
+            return await fleet.browsers.open_session(lease.browser, downloads=downloads)
         except Exception as exc:
             lease.mark_unhealthy()
             raise BrowserCrashedError(
@@ -469,6 +530,7 @@ class Runner:
         return JobResult(
             job_id=job.id,
             name=job.label,
+            browser=job.browser.name if job.browser else None,
             status=Status.SKIPPED,
             attempts=0,
             started_at=now,

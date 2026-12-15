@@ -16,12 +16,13 @@ import { parseDataRows } from '../rows.js'
 import { MONO } from '../theme.jsx'
 
 const CODE = { fontFamily: MONO, fontSize: 13 }
+const ALL = '*'
 
-// Queue a direct run, once or once per data row:
+// Queue a run, once or once per data row, in one or more browsers:
 // - a Python script's task (`tasks` given): the editor's source (`script`) or a saved
 //   script (`scriptId`), with one field per task input;
-// - otherwise a catalog workflow (pick one of `workflows`) or the editor's JSON/XML/CSV
-//   document (`script`), with optional variables.
+// - otherwise the editor's JSON/XML/CSV document (`script`), or a saved document's
+//   workflows (`scriptId`; pick one of `workflows` or run them all), with variables.
 export default function RunDialog({
   open,
   onClose,
@@ -30,7 +31,7 @@ export default function RunDialog({
   scriptId = null,
   workflows = [],
   tasks = null,
-  email,
+  defaultBrowser = 'chromium',
   onQueued,
 }) {
   const python = Array.isArray(tasks)
@@ -39,10 +40,10 @@ export default function RunDialog({
   const [inputs, setInputs] = useState({})
   const [variables, setVariables] = useState('')
   const [rows, setRows] = useState('')
-  const [receipt, setReceipt] = useState('')
+  const [browsers, setBrowsers] = useState(defaultBrowser)
   const [error, setError] = useState(null)
   const [busy, setBusy] = useState(false)
-  const chosen = workflow || (workflows[0] ? `${workflows[0].env}/${workflows[0].name}` : '')
+  const chosen = workflow || ALL
   const task = python ? (tasks.find((item) => item.name === taskName) ?? tasks[0] ?? null) : null
 
   const submit = async () => {
@@ -54,27 +55,26 @@ export default function RunDialog({
       setError(problem.message)
       return
     }
-    const body = {}
+    const body = {
+      rows: data,
+      browsers: browsers
+        .split(',')
+        .map((name) => name.trim())
+        .filter(Boolean),
+    }
     if (python) {
-      if (script) body.script = script
-      else body.script_id = scriptId
+      Object.assign(body, script ? { python: true, source: script.source, name: script.name } : { python: true, scriptId })
       body.task = task.name
-      body.variables = Object.fromEntries(
+      body.inputs = Object.fromEntries(
         task.params
           .map((param) => [param.name, inputs[param.name] ?? ''])
           .filter(([, value]) => value !== ''),
       )
     } else {
-      body.variables = variables
-      if (script) {
-        body.script = script
-      } else {
-        const [env, ...name] = chosen.split('/')
-        body.workflow = { env, name: name.join('/') }
-      }
+      body.inputs = variables
+      if (script) Object.assign(body, { format: script.format, source: script.source })
+      else Object.assign(body, { scriptId, workflow: chosen === ALL ? null : chosen })
     }
-    if (data.length > 0) body.rows = data
-    if (receipt.trim()) body.receipt = receipt.trim()
     setBusy(true)
     try {
       const taskId = await runDirect(body)
@@ -133,9 +133,10 @@ export default function RunDialog({
               value={chosen}
               onChange={(event) => setWorkflow(event.target.value)}
             >
+              <MenuItem value={ALL}>All {workflows.length} workflows</MenuItem>
               {workflows.map((item) => (
-                <MenuItem key={`${item.env}/${item.name}`} value={`${item.env}/${item.name}`}>
-                  {item.env}/{item.name}
+                <MenuItem key={item.name} value={item.name}>
+                  {item.name}
                 </MenuItem>
               ))}
             </TextField>
@@ -166,14 +167,13 @@ export default function RunDialog({
             onChange={(event) => setRows(event.target.value)}
             slotProps={{ htmlInput: { style: CODE } }}
           />
-          {email && (
-            <TextField
-              label="Email report to (optional)"
-              type="email"
-              value={receipt}
-              onChange={(event) => setReceipt(event.target.value)}
-            />
-          )}
+          <TextField
+            label="Browsers"
+            helperText="Comma-separated, e.g. chromium, firefox, webkit: everything runs in each of them."
+            value={browsers}
+            onChange={(event) => setBrowsers(event.target.value)}
+            slotProps={{ htmlInput: { style: CODE } }}
+          />
           {error && <Alert severity="error">{error}</Alert>}
         </Stack>
       </DialogContent>
@@ -182,7 +182,7 @@ export default function RunDialog({
         <Button
           variant="contained"
           endIcon={<PlayArrowRounded />}
-          disabled={busy || (python ? !task : !script && !chosen)}
+          disabled={busy || (python ? !task : !script && !scriptId) || !browsers.trim()}
           onClick={submit}
         >
           Run

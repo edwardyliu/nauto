@@ -1,19 +1,21 @@
 [project]
 name = "nauto"
-version = "2.0.0"
-description = "Browser automation in plain Python: scripts that run on your machine, or in parallel on a scalable job service."
+version = "3.0.0"
+description = "Browser automation and cross-browser testing in plain Python, from a library to a distributed cluster, with an MCP server for AI agents."
 readme = "README.md"
-requires-python = ">=3.11"
+requires-python = ">=3.12"
 authors = [{ name = "Edward Y. Liu" }]
-keywords = ["browser-automation", "playwright", "web-scraping", "ui-testing", "workflow"]
+keywords = ["browser-automation", "cross-browser-testing", "playwright", "webdriver-bidi", "pytest", "mcp", "ai-agents", "web-scraping"]
 classifiers = [
     "Development Status :: 4 - Beta",
     "Framework :: AsyncIO",
+    "Framework :: Pytest",
     "Intended Audience :: Developers",
     "Programming Language :: Python :: 3",
-    "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Programming Language :: Python :: 3.15",
     "Topic :: Software Development :: Testing",
     "Typing :: Typed",
 ]
@@ -21,28 +23,42 @@ dependencies = [
     "defusedxml>=0.7.1",
     "playwright>=1.66.0",
     "pydantic>=2.14.4",
+    "websockets>=15",
 ]
 
+[project.urls]
+Homepage = "https://github.com/edwardyliu/nauto"
+Documentation = "https://github.com/edwardyliu/nauto#readme"
+
 [project.optional-dependencies]
-server = [
-    "flask>=3.1.3",
+cluster = [
     "redis>=8.2.0",
-    "rq>=3.1.0",
-    "waitress>=3.0.2",
+    "starlette>=1.0",
+    "uvicorn>=0.35",
+]
+# The v2 name of the cluster extra.
+server = [
+    "nauto[cluster]",
+]
+mcp = [
+    "mcp>=2.3,<3",
 ]
 
 [project.scripts]
 nauto = "nauto.cli:main"
 
+[project.entry-points.pytest11]
+nauto = "nauto.testing.plugin"
+
 [dependency-groups]
 dev = [
     "fakeredis>=2.41.0",
+    "httpx>=0.29.0",
     "mypy>=2.4.1",
     "pytest>=9.2.0",
     "pytest-asyncio>=1.5.0",
     "ruff>=0.17.7",
     "types-defusedxml>=0.7.0.20260504",
-    "types-waitress>=3.0.1.20261202",
 ]
 
 [build-system]
@@ -51,6 +67,10 @@ build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/nauto"]
+
+# The agent skills ship inside the package (nauto/_skills), for `nauto skills install`.
+[tool.hatch.build.targets.wheel.force-include]
+"skills" = "nauto/_skills"
 
 [tool.uv]
 default-groups = ["dev"]
@@ -68,13 +88,11 @@ filterwarnings = ["error"]
 
 # ---------------------------------------------------------------- mypy
 [tool.mypy]
-python_version = "3.11"
+python_version = "3.12"
 strict = true
 warn_unreachable = true
 plugins = ["pydantic.mypy"]
 files = ["src", "tests"]
-# Scripts shipped in the operator catalog are data the service analyses, not modules.
-exclude = ["src/nauto/server/catalog/"]
 
 [tool.pydantic-mypy]
 init_forbid_extra = true
@@ -89,7 +107,7 @@ disallow_incomplete_defs = false
 # ---------------------------------------------------------------- ruff
 [tool.ruff]
 line-length = 100
-target-version = "py311"
+target-version = "py312"
 src = ["src", "tests"]
 
 [tool.ruff.lint]
@@ -113,10 +131,15 @@ select = [
 
 [tool.ruff.lint.per-file-ignores]
 "tests/**" = ["S101", "S104", "S105", "S106", "S108", "S310", "T20", "ASYNC240"]
+"examples/tests/**" = ["S101"]
+# Runnable examples print what they did.
+"examples/*.py" = ["T20"]
+# Tool descriptions are long literals, and tools take `timeout` arguments by design.
+"src/nauto/mcp/server.py" = ["E501", "ASYNC109"]
 "src/nauto/cli.py" = ["T20"]
 "src/nauto/client.py" = ["T20"]
 # The automation API takes Playwright-style `timeout=` arguments (seconds) by design.
-"src/nauto/automation/**" = ["ASYNC109"]
+"src/nauto/api/**" = ["ASYNC109"]
 
 [tool.ruff.lint.flake8-pytest-style]
 fixture-parentheses = false

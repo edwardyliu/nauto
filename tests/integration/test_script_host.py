@@ -9,8 +9,8 @@ from typing import Any
 
 import pytest
 
-from nauto.events import RunEvent
-from nauto.server.hosting import ScriptHost, ScriptHostError, host_environment
+from nauto.cluster.hosting import ScriptHost, ScriptHostError, host_environment
+from nauto.core.events import RunEvent
 from tests.integration.conftest import integration_config
 
 pytestmark = [pytest.mark.integration]

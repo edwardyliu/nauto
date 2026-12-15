@@ -2,9 +2,9 @@ from __future__ import annotations
 
 import pytest
 
-from nauto.config import NetworkPolicy, RunnerConfig
-from nauto.errors import ConfigError, ParseError
-from nauto.parsers import Limits, parse_rows
+from nauto.core.config import NetworkPolicy, RunnerConfig
+from nauto.core.errors import ConfigError, ParseError
+from nauto.workflows.parsers import Limits, parse_rows
 
 
 def test_from_env_and_overrides() -> None:

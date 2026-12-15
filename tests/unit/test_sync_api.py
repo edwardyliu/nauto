@@ -7,7 +7,7 @@ import shutil
 
 import pytest
 
-from nauto.automation import _generate, aio, sync
+from nauto.api import _generate, aio, sync
 
 
 def test_checked_in_sync_module_is_up_to_date() -> None:
@@ -15,7 +15,7 @@ def test_checked_in_sync_module_is_up_to_date() -> None:
         pytest.skip("ruff is needed to format the generated module")
     expected = _generate.render()
     actual = _generate.TARGET.read_text(encoding="utf-8")
-    assert actual == expected, "run: python -m nauto.automation._generate"
+    assert actual == expected, "run: python -m nauto.api._generate"
 
 
 @pytest.mark.parametrize(("async_name", "sync_name"), list(_generate.CLASSES.items()))
@@ -45,6 +45,8 @@ def test_sync_page_has_a_threaded_wait_until() -> None:
 
 
 def test_escape_hatches_exist_only_in_the_async_api() -> None:
-    assert hasattr(aio.AsyncPage, "playwright_page")
-    assert not hasattr(sync.Page, "playwright_page")
-    assert not hasattr(sync.Element, "locator")
+    assert hasattr(aio.AsyncPage, "native")
+    assert hasattr(aio.AsyncBrowser, "native")
+    assert not hasattr(sync.Page, "native")
+    assert not hasattr(sync.Browser, "native")
+    assert hasattr(sync.Element, "locator"), "locators are plain values, fine in sync code"

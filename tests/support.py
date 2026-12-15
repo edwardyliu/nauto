@@ -3,25 +3,23 @@
 from __future__ import annotations
 
 import ast
-import asyncio
 import functools
 import http.server
 import json
 import textwrap
 import threading
 import time
-from collections.abc import Callable, Iterator
+from collections.abc import Iterator
 from contextlib import contextmanager
-from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
-from nauto.automation.context import RunContext, action
-from nauto.engine.backend import DriverOutput
-from nauto.errors import ActionError
-from nauto.ir import Click, Extract, Goto, Screenshot, Snapshot, Step, Workflow, action_name
-from nauto.parsers.common import (
+from nauto.drivers.fake import FAKE_JPEG, FAKE_PNG, Call, FakeDriver
+from nauto.workflows.ir import (
+    Step,
+    Workflow,
+)
+from nauto.workflows.parsers.common import (
     Location,
     bind_positional,
     build_step,
@@ -64,183 +62,9 @@ def flow(source: str, name: str = "wf") -> Workflow:
 
 
 # ---------------------------------------------------------------- fake engine
-@dataclass
-class FakeDriver:
-    """Records rendered steps; can be told to fail or block per action."""
-
-    fail: dict[str, int] = field(default_factory=dict)
-    """action -> number of times to fail before succeeding (-1 = always)."""
-    values: dict[str, str] = field(default_factory=dict)
-    """selector -> value returned by extract."""
-    delay: float = 0.0
-    calls: list[Step] = field(default_factory=list)
-    on_run: Callable[[Step], None] | None = None
-
-    async def run(self, step: Step, *, timeout_ms: float) -> DriverOutput | None:
-        self.calls.append(step)
-        if self.on_run is not None:
-            self.on_run(step)
-        if self.delay:
-            await asyncio.sleep(self.delay)
-        action = action_name(type(step))
-        remaining = self.fail.get(action, 0)
-        if remaining:
-            if remaining > 0:
-                self.fail[action] = remaining - 1
-            raise RuntimeError(f"{action} failed on purpose")
-        if isinstance(step, Extract):
-            return DriverOutput(value=self.values.get(step.selector, "value"))
-        if isinstance(step, Snapshot):
-            return DriverOutput(data=b"<html></html>", name_hint="Page Title")
-        if isinstance(step, Screenshot):
-            return DriverOutput(data=b"\x89PNG")
-        return None
-
-    @property
-    def actions(self) -> list[str]:
-        return [action_name(type(step)) for step in self.calls]
-
-
-FAKE_JPEG = b"\xff\xd8\xff\xe0fake-frame\xff\xd9"
-FAKE_PNG = b"\x89PNG fake"
-
-
-class _FakeScreenshots:
-    async def screenshot(self, **_: object) -> bytes:
-        return FAKE_PNG
-
-
-class FakeAsyncPage:
-    """Just enough of ``AsyncPage`` for runner tests: recorded steps, logs and failures."""
-
-    def __init__(self, ctx: RunContext, driver: FakeDriver) -> None:
-        self._ctx = ctx
-        self._driver = driver
-        self.playwright_page = _FakeScreenshots()
-
-    def _step_label(self, args: tuple[Any, ...], kwargs: dict[str, Any]) -> str | None:
-        first = args[0] if args else None
-        return first if isinstance(first, str) else None
-
-    async def _act(self, action: str, target: str) -> None:
-        self._driver.calls.append(Click(selector=target) if action != "goto" else Goto(url=target))
-        if self._driver.delay:
-            await asyncio.sleep(self._driver.delay)
-        remaining = self._driver.fail.get(action, 0)
-        if remaining:
-            if remaining > 0:
-                self._driver.fail[action] = remaining - 1
-            raise ActionError(f"{action} {target}: failed on purpose")
-
-    @action()
-    async def goto(self, /, url: str, **options: Any) -> None:
-        await self._ctx.guard.check(url, navigation=True)
-        await self._act("goto", url)
-
-    @action()
-    async def click(self, /, selector: str, **options: Any) -> None:
-        await self._act("click", selector)
-
-    async def text(self, selector: str, **_: object) -> str:
-        return self._driver.values.get(selector, "text")
-
-    async def title(self) -> str:
-        return "Fake page"
-
-    @action()
-    async def wait(self, seconds: float) -> None:
-        await asyncio.sleep(seconds)
-
-
-class FakeAutomation:
-    def __init__(self, page: FakeAsyncPage) -> None:
-        self.page = page
-
-
-@dataclass
-class FakeSession:
-    driver: FakeDriver
-    closed: bool = False
-    frames: int = 0
-    downloads: bool = False
-
-    def automation(self, ctx: RunContext) -> Any:
-        return FakeAutomation(FakeAsyncPage(ctx, self.driver))
-
-    async def capture_frame(self, *, quality: int, timeout_ms: float) -> bytes | None:
-        if self.closed:
-            return None
-        self.frames += 1
-        return FAKE_JPEG
-
-    async def stop_trace(self, keep: bool) -> bytes | None:
-        return None
-
-    async def close(self) -> None:
-        self.closed = True
-
-
-@dataclass(eq=False)
-class FakeBrowser:
-    number: int
-    connected: bool = True
-    closed: bool = False
-
-    def is_connected(self) -> bool:
-        return self.connected and not self.closed
-
-    async def close(self) -> None:
-        self.closed = True
-
-
-@dataclass
-class FakeBackend:
-    """In-memory backend: counts launches, sessions and peak concurrency."""
-
-    driver_factory: Callable[[], FakeDriver] = FakeDriver
-    launch_delay: float = 0.0
-    launch_failures: int = 0
-    browsers: list[FakeBrowser] = field(default_factory=list)
-    sessions: list[FakeSession] = field(default_factory=list)
-    open_sessions: int = 0
-    peak_sessions: int = 0
-    started: bool = False
-    stopped: bool = False
-
-    async def start(self) -> None:
-        self.started = True
-
-    async def stop(self) -> None:
-        self.stopped = True
-
-    async def launch(self) -> FakeBrowser:
-        if self.launch_delay:
-            await asyncio.sleep(self.launch_delay)
-        if self.launch_failures:
-            self.launch_failures -= 1
-            raise RuntimeError("cannot launch")
-        browser = FakeBrowser(len(self.browsers))
-        self.browsers.append(browser)
-        return browser
-
-    async def open_session(self, browser: FakeBrowser, *, downloads: bool = False) -> FakeSession:
-        if not browser.is_connected():
-            raise RuntimeError("browser has been closed")
-        session = _TrackedSession(self.driver_factory(), downloads=downloads, backend=self)
-        self.sessions.append(session)
-        self.open_sessions += 1
-        self.peak_sessions = max(self.peak_sessions, self.open_sessions)
-        return session
-
-
-@dataclass
-class _TrackedSession(FakeSession):
-    backend: FakeBackend | None = None
-
-    async def close(self) -> None:
-        if not self.closed and self.backend is not None:
-            self.backend.open_sessions -= 1
-        self.closed = True
+# The in-memory driver lives in the library (nauto.drivers.fake) so users can test with it
+# too; these names keep the tests short.
+__all__ = ["FAKE_JPEG", "FAKE_PNG", "Call", "FakeDriver", "flow", "serve_site"]
 
 
 # ---------------------------------------------------------------- local web server

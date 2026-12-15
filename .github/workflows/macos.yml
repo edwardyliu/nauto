@@ -1,0 +1,48 @@
+name: macos
+
+# WebKit on macOS. macOS runners are scarce and may never pick a job up, so this workflow
+# runs only on demand (Actions > macos > Run workflow) and never blocks a pull request.
+# Safari is not in the default list: safaridriver offers WebDriver BiDi only in recent
+# Safari releases (and Safari Technology Preview), which the hosted runners may lack.
+
+on:
+  workflow_dispatch:
+    inputs:
+      conformance_browsers:
+        description: Conformance browsers (add safari where safaridriver speaks BiDi)
+        default: webkit
+
+permissions:
+  contents: read
+
+jobs:
+  browsers:
+    name: browsers (macos-15)
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          python-version: "3.13"
+      - run: uv sync --locked --all-extras
+      - run: uv run playwright install webkit
+      - run: uv run pytest examples/tests --browser webkit -rs --junitxml reports/browsers.xml
+
+  conformance:
+    name: conformance (macos-15)
+    runs-on: macos-15
+    timeout-minutes: 30
+    env:
+      NAUTO_CONFORMANCE_BROWSERS: ${{ inputs.conformance_browsers }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          python-version: "3.13"
+      - run: uv sync --locked --all-extras
+      - run: uv run playwright install webkit
+      - name: Enable safaridriver
+        if: contains(inputs.conformance_browsers, 'safari')
+        run: sudo safaridriver --enable
+      - run: uv run pytest tests/conformance -rs --junitxml reports/conformance.xml

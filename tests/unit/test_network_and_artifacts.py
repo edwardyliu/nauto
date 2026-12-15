@@ -7,13 +7,13 @@ from typing import Any
 
 import pytest
 
-from nauto.config import NetworkPolicy
-from nauto.engine.artifacts import ArtifactStore, safe_name
-from nauto.engine.matching import glob_match
-from nauto.engine.network import NetworkGuard, is_public_address
-from nauto.engine.playwright_backend import normalize_selector, scrubbed_environment
-from nauto.engine.redact import Redactor
-from nauto.errors import PolicyViolationError
+from nauto.core.artifacts import ArtifactStore, safe_name
+from nauto.core.config import NetworkPolicy
+from nauto.core.environment import scrubbed_environment
+from nauto.core.errors import PolicyViolationError
+from nauto.core.matching import glob_match
+from nauto.core.network import NetworkGuard, is_public_address
+from nauto.core.redact import Redactor
 
 
 @pytest.mark.parametrize(
@@ -168,16 +168,6 @@ async def test_artifact_store(tmp_path: Path) -> None:
     )
     assert (memory.data, memory.path, memory.size) == (b"png", None, 3)
     assert "data" not in memory.model_dump(mode="json")
-
-
-def test_selector_normalisation() -> None:
-    assert normalize_selector("//div[@id='a']") == "xpath=//div[@id='a']"
-    assert normalize_selector("/html/body") == "xpath=/html/body"
-    assert normalize_selector("(//a)[2]") == "xpath=(//a)[2]"
-    assert normalize_selector("../p") == "xpath=../p"
-    assert normalize_selector("#id > a") == "#id > a"
-    assert normalize_selector("text=Hello") == "text=Hello"
-    assert normalize_selector("xpath=//a") == "xpath=//a"
 
 
 def test_browser_environment_is_scrubbed() -> None:

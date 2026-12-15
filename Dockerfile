@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1.7
 #
-# One image for the API (`nauto serve`), queue workers (`nauto worker`) and one-off runs
-# (`nauto run ...`). Build:  docker build -t nauto:2 .
+# One image for the gateway (`nauto serve`), cluster workers (`nauto worker`), the MCP
+# server (`nauto mcp`) and one-off runs (`nauto run ...`). Build:  docker build -t nauto:3 .
 
 # ---------------------------------------------------------------- web UI
 FROM node:22-alpine AS ui
@@ -27,16 +27,16 @@ ENV UV_COMPILE_BYTECODE=1 \
 WORKDIR /app
 # Dependencies first (cached layer), resolved exactly from the lockfile.
 COPY pyproject.toml uv.lock README.md ./
-RUN uv sync --frozen --no-dev --extra server --no-install-project
+RUN uv sync --frozen --no-dev --extra cluster --extra mcp --no-install-project
 COPY src ./src
-RUN uv sync --frozen --no-dev --extra server --no-editable \
+RUN uv sync --frozen --no-dev --extra cluster --extra mcp --no-editable \
  && rm -rf /root/.cache
 
 COPY --from=ui /ui/dist /app/ui
 
-# Scripts created in the web UI live here (a named volume in compose.yaml inherits
-# this ownership); everything else in the image stays read-only for pwuser.
-RUN mkdir /scripts && chown pwuser:pwuser /scripts
+# Scripts created in the web UI and the artifacts workers save live here (named volumes
+# in compose.yaml inherit this ownership); the rest of the image stays read-only.
+RUN mkdir /scripts /artifacts && chown pwuser:pwuser /scripts /artifacts
 
 # HOME=/tmp lets browsers keep caches on the tmpfs of a read-only container.
 ENV PATH=/opt/venv/bin:$PATH \

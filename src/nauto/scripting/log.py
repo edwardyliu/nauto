@@ -1,6 +1,6 @@
 """``nauto.log``: messages from scripts.
 
-Inside a task the message goes to the job's log (shown live in the job service and by
+Inside a task the message goes to the job's log (shown live in the cluster and by
 ``nauto run``) and to its ``outputs``; secrets are masked. Outside a run it is written
 to the ``nauto.script`` logger.
 """
@@ -10,7 +10,7 @@ from __future__ import annotations
 import logging
 from typing import Final, Literal
 
-from nauto.automation.context import current
+from nauto.api.context import current
 
 __all__ = ["Log", "log"]
 

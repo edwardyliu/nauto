@@ -10,8 +10,8 @@ import pytest
 
 import nauto
 from nauto import Job, Runner, RunnerConfig
-from nauto.events import EventEmitter, RunEvent
-from tests.support import FAKE_JPEG, FakeBackend, FakeDriver
+from nauto.core.events import EventEmitter, RunEvent
+from tests.support import FAKE_JPEG, FakeDriver
 from tests.support import flow as build_flow
 
 
@@ -24,11 +24,11 @@ def config(**overrides: object) -> RunnerConfig:
 
 
 async def collect(
-    jobs: list[Job], backend: FakeBackend | None = None, **overrides: object
+    jobs: list[Job], driver: FakeDriver | None = None, **overrides: object
 ) -> list[RunEvent]:
     events: list[RunEvent] = []
     async with Runner(
-        config(**overrides), backend=backend or FakeBackend(), on_event=events.append
+        config(**overrides), driver=driver or FakeDriver(), on_event=events.append
     ) as runner:
         await runner.run(jobs)
     return events
@@ -39,7 +39,7 @@ async def test_event_sequence_for_a_job() -> None:
         flow("goto('https://a.example')\nlog('hello ${who}', level='warning')\nsnapshot()"),
         variables={"who": "ada"},
     )
-    events = await collect([job])
+    events = await collect([job], FakeDriver(title="Page Title"))
     assert [event.kind for event in events] == [
         "job_started",
         "workflow_started",
@@ -77,7 +77,7 @@ async def test_failures_and_secrets_in_events() -> None:
         flow("log('token=${token}')\nclick('#go')\nreload()"),
         secrets={"token": "s3cr3t-value"},
     )
-    events = await collect([job], FakeBackend(driver_factory=lambda: driver))
+    events = await collect([job], driver)
     text = json.dumps([event.to_dict() for event in events])
     assert "s3cr3t-value" not in text
     log = next(event for event in events if event.kind == "log")
@@ -93,8 +93,8 @@ async def test_failures_and_secrets_in_events() -> None:
 async def test_fail_fast_skipped_jobs_still_finish() -> None:
     jobs = [Job.of(flow("click('#x')", f"j{i}")) for i in range(4)]
     events: list[RunEvent] = []
-    backend = FakeBackend(driver_factory=lambda: FakeDriver(fail={"click": -1}))
-    async with Runner(config(concurrency=1), backend=backend, on_event=events.append) as runner:
+    driver = FakeDriver(fail={"click": -1})
+    async with Runner(config(concurrency=1), driver=driver, on_event=events.append) as runner:
         await runner.run(jobs, fail_fast=True)
     finished = [e for e in events if e.kind == "job_finished"]
     assert [e.data["status"] for e in finished] == ["failed", "skipped", "skipped", "skipped"]
@@ -109,7 +109,7 @@ async def test_async_handlers_and_broken_handlers(caplog: pytest.LogCaptureFixtu
         if event.kind == "step_started":
             raise RuntimeError("handler bug")
 
-    async with Runner(config(), backend=FakeBackend(), on_event=handler) as runner:
+    async with Runner(config(), driver=FakeDriver(), on_event=handler) as runner:
         report = await runner.run([flow("reload()")])
     assert report.ok, "a broken handler never breaks the run"
     assert seen[-1] == "job_finished"
@@ -117,8 +117,8 @@ async def test_async_handlers_and_broken_handlers(caplog: pytest.LogCaptureFixtu
 
 
 async def test_live_view_frames() -> None:
-    backend = FakeBackend(driver_factory=lambda: FakeDriver(delay=0.15))
-    events = await collect([Job.of(flow("reload()\nreload()"))], backend, live_view_interval=0.2)
+    driver = FakeDriver(delay=0.15)
+    events = await collect([Job.of(flow("reload()\nreload()"))], driver, live_view_interval=0.2)
     frames = [event for event in events if event.kind == "frame"]
     assert len(frames) >= 2, "periodic frames plus a final one"
     assert all(event.frame == FAKE_JPEG for event in frames)
@@ -126,14 +126,14 @@ async def test_live_view_frames() -> None:
     kinds = [event.kind for event in events]
     assert kinds.index("frame") > kinds.index("job_started")
     assert kinds[-2:] == ["frame", "job_finished"], "final frame before the context closes"
-    assert backend.sessions[0].closed
+    assert driver.contexts[0].closed
 
 
 async def test_live_view_needs_a_handler() -> None:
-    backend = FakeBackend()
-    async with Runner(config(live_view_interval=0.2), backend=backend) as runner:
+    driver = FakeDriver()
+    async with Runner(config(live_view_interval=0.2), driver=driver) as runner:
         await runner.run([flow("reload()")])
-    assert backend.sessions[0].frames == 0
+    assert driver.contexts[0].page_list[0].frames == 0
 
 
 async def test_log_steps_go_to_the_script_logger(caplog: pytest.LogCaptureFixture) -> None:
@@ -154,7 +154,7 @@ def test_sync_run_accepts_handler() -> None:
     original = nauto.Runner.__init__
 
     def patched(self: Runner, config: RunnerConfig | None = None, **kwargs: object) -> None:
-        original(self, config, backend=FakeBackend(), on_event=kwargs.get("on_event"))  # type: ignore[arg-type]
+        original(self, config, driver=FakeDriver(), on_event=kwargs.get("on_event"))  # type: ignore[arg-type]
 
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(nauto.Runner, "__init__", patched)

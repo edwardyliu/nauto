@@ -31,7 +31,7 @@ import StatCard from './StatCard.jsx'
 import StatusChip from './StatusChip.jsx'
 import TaskDetail from './TaskDetail.jsx'
 
-const KINDS = { job: 'users', scan: 'orders', run: 'run' }
+const KINDS = { python: 'Python', workflow: 'Workflows' }
 
 export function JobCounts({ task }) {
   const total = task.jobs_total || 0
@@ -52,13 +52,13 @@ export function JobCounts({ task }) {
   )
 }
 
-// Which workers are up, and what each one is running.
-function WorkersBar({ workers, tasks, onSelect }) {
+// Which workers are up, what they serve and how busy they are.
+function WorkersBar({ workers }) {
   if (workers === null) return null
   if (workers.length === 0) {
     return (
       <Alert severity="warning" sx={{ mb: 2 }}>
-        No workers are running, so queued tasks will wait. Start one with <code>nauto worker</code>.
+        No workers are running, so queued runs will wait. Start one with <code>nauto worker</code>.
       </Alert>
     )
   }
@@ -74,12 +74,11 @@ function WorkersBar({ workers, tasks, onSelect }) {
         Workers
       </Typography>
       {workers.map((worker) => {
-        const busy = Boolean(worker.task_id)
-        const task = tasks.find((item) => item.id === worker.task_id)
-        const name = worker.hostname ? `${worker.hostname}:${worker.pid}` : worker.name.slice(0, 8)
+        const busy = worker.inflight > 0
+        const state = worker.draining ? 'draining' : `${worker.inflight}/${worker.capacity} busy`
         return (
           <Chip
-            key={worker.name}
+            key={worker.id}
             size="small"
             variant="outlined"
             icon={
@@ -94,8 +93,7 @@ function WorkersBar({ workers, tasks, onSelect }) {
                 })}
               />
             }
-            label={busy ? `${name} · running ${task?.title ?? worker.task_id}` : `${name} · ${worker.state}`}
-            onClick={busy ? () => onSelect(worker.task_id) : undefined}
+            label={`${worker.id} · ${(worker.labels ?? []).join(', ')} · ${state}`}
             sx={{ fontFamily: MONO, fontWeight: 500, fontSize: 12 }}
           />
         )
@@ -107,12 +105,12 @@ function WorkersBar({ workers, tasks, onSelect }) {
 function Stats({ tasks, workers }) {
   const count = (status) => tasks.filter((task) => task.status === status).length
   const errors = count('error')
-  const busy = (workers ?? []).filter((worker) => worker.task_id).length
-  const scope = tasks.length === 1 ? 'of the latest task' : `of the latest ${tasks.length} tasks`
+  const busy = (workers ?? []).filter((worker) => worker.inflight > 0).length
+  const scope = tasks.length === 1 ? 'of the latest run' : `of the latest ${tasks.length} runs`
   return (
     <Box
       role="region"
-      aria-label="task summary"
+      aria-label="run summary"
       sx={{
         display: 'grid',
         gap: 2,
@@ -173,22 +171,22 @@ export default function TasksView({
   return (
     <>
       <PageHeader
-        title="Tasks"
-        subtitle="Runs queued from the Run and Scripts pages or the API. The list updates live; open a task to watch its browsers and logs."
+        title="Runs"
+        subtitle="Runs queued from the Scripts page, nauto submit or the API. The list updates live; open a run to watch its browsers and logs."
         actions={
-          <Button variant="outlined" startIcon={<RefreshRounded />} aria-label="refresh tasks" onClick={onRefresh}>
+          <Button variant="outlined" startIcon={<RefreshRounded />} aria-label="refresh runs" onClick={onRefresh}>
             Refresh
           </Button>
         }
       />
       <Stats tasks={tasks} workers={workers} />
-      <WorkersBar workers={workers} tasks={tasks} onSelect={onSelect} />
+      <WorkersBar workers={workers} />
       <Paper variant="outlined" sx={{ borderRadius: '14px', overflow: 'hidden' }}>
         <TableContainer>
-          <Table aria-label="tasks" sx={{ '& td': { py: 1.5 } }}>
+          <Table aria-label="runs" sx={{ '& td': { py: 1.5 } }}>
             <TableHead>
               <TableRow>
-                <TableCell>Task</TableCell>
+                <TableCell>Run</TableCell>
                 <TableCell>Status</TableCell>
                 <TableCell>Jobs</TableCell>
                 <TableCell>Queued</TableCell>
@@ -213,7 +211,7 @@ export default function TasksView({
                       {task.title || task.id}
                     </Typography>
                     <Typography variant="caption" color="text.secondary" component="div">
-                      {KINDS[task.kind] ?? task.kind ?? 'task'} ·{' '}
+                      {KINDS[task.kind] ?? task.kind ?? 'run'} ·{' '}
                       <Box component="span" sx={{ fontFamily: MONO }}>
                         {task.id.slice(0, 8)}
                       </Box>
@@ -253,10 +251,10 @@ export default function TasksView({
                   <TableCell colSpan={6} sx={{ borderBottom: 0 }}>
                     <EmptyState
                       icon={FormatListBulletedRounded}
-                      title={loaded ? 'No tasks yet' : 'Loading tasks…'}
+                      title={loaded ? 'No runs yet' : 'Loading runs…'}
                       compact
                     >
-                      {loaded ? 'Queue rows on the Run page, or run a script from the Scripts page.' : null}
+                      {loaded ? 'Run a script from the Scripts page, or with nauto submit.' : null}
                     </EmptyState>
                   </TableCell>
                 </TableRow>

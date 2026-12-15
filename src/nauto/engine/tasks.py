@@ -1,11 +1,11 @@
 """Runs Python tasks inside the runner's jobs.
 
-For a :class:`~nauto.jobs.TaskRun` the runner hands the job's isolated session to
+For a :class:`~nauto.engine.jobs.TaskRun` the runner hands the job's isolated session to
 :class:`TaskExecutor`, which:
 
 1. checks and converts the run's inputs (:meth:`~nauto.scripting.task.Task.bind`);
 2. wraps the session in the automation API and makes the job's
-   :class:`~nauto.automation.context.RunContext` current (``nauto.log``, ``nauto.secret``);
+   :class:`~nauto.api.context.RunContext` current (``nauto.log``, ``nauto.secret``);
 3. calls the task: ``async def`` tasks on the event loop with an ``AsyncPage``; plain
    functions in a **worker thread** with a synchronous ``Page`` whose calls are bridged to
    the loop, so one loop still drives every browser while scripts read like ordinary
@@ -15,9 +15,9 @@ For a :class:`~nauto.jobs.TaskRun` the runner hands the job's isolated session t
    a failure screenshot.
 
 Cancellation (job timeout, Ctrl+C, fail-fast) sets the context's cancelled flag: a
-synchronous task stops with :class:`~nauto.errors.TaskCancelledError` at its next browser
+synchronous task stops with :class:`~nauto.core.errors.TaskCancelledError` at its next browser
 call. A task stuck in pure Python cannot be interrupted; its daemon thread is abandoned
-when the job ends (the job service runs tasks in a separate process it can kill).
+when the job ends (the cluster runs tasks in a separate process it can kill).
 """
 
 from __future__ import annotations
@@ -35,17 +35,17 @@ from typing import Any, Final
 
 from pydantic_core import to_jsonable_python
 
-from nauto.automation.bridge import Bridge
-from nauto.automation.context import RunContext
-from nauto.automation.sync import Page
-from nauto.config import RunnerConfig
-from nauto.engine.backend import Session
-from nauto.engine.executor import JobState, describe_error
-from nauto.engine.network import NetworkGuard
-from nauto.engine.redact import Redactor
-from nauto.errors import InputError, TaskCancelledError
-from nauto.jobs import Job, TaskRun
-from nauto.results import Status, WorkflowResult
+from nauto.api.bridge import Bridge
+from nauto.api.context import RunContext
+from nauto.api.sync import Page
+from nauto.core.config import RunnerConfig
+from nauto.core.errors import InputError, TaskCancelledError, describe_error
+from nauto.core.network import NetworkGuard
+from nauto.core.redact import Redactor
+from nauto.core.results import Status, WorkflowResult
+from nauto.engine.executor import JobState
+from nauto.engine.jobs import Job, TaskRun
+from nauto.engine.sessions import Session
 from nauto.scripting.secrets import registered
 
 __all__ = ["TaskExecutor", "TaskRecorder", "jsonable", "script_traceback"]
@@ -213,15 +213,8 @@ class TaskExecutor:
     async def _failure_screenshot(self, context: RunContext, browser: Any) -> None:
         try:
             async with asyncio.timeout(_FAILURE_SHOT_TIMEOUT):
-                page = browser.page.playwright_page
-                data = await page.screenshot(type="png", timeout=5_000)
-                await context.save(
-                    name=f"failure-{context.name}",
-                    kind="screenshot",
-                    data=data,
-                    media_type="image/png",
-                    extension="png",
-                )
+                with RunContext.unrecorded():
+                    await browser.page.screenshot(f"failure-{context.name}")
         except Exception as exc:  # noqa: BLE001 - best effort; the page may be gone
             logger.debug("failure screenshot skipped: %s", describe_error(exc))
 

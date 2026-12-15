@@ -1,4 +1,4 @@
-"""Keep README.md and docs/SCRIPTING.md synchronized with the code they document."""
+"""Keep README.md, the guides, AGENTS.md and the agent skills in step with the code."""
 
 from __future__ import annotations
 
@@ -10,47 +10,58 @@ from pathlib import Path
 import pytest
 
 import nauto
-from nauto.automation import _generate, sync
+from nauto.api import _generate
 from nauto.cli import _parser
-from nauto.config import NetworkPolicy, RunnerConfig
-from nauto.ir import ACTIONS, ALIASES
-from nauto.server.settings import ServerSettings, SmtpSettings
+from nauto.cluster.settings import ClusterSettings
+from nauto.core.config import NetworkPolicy, RunnerConfig
+from nauto.workflows.ir import ACTIONS, ALIASES
+from tests.unit.apicheck import problems
 
 ROOT = Path(__file__).resolve().parents[2]
 README = (ROOT / "README.md").read_text(encoding="utf-8")
 SCRIPTING = (ROOT / "docs" / "SCRIPTING.md").read_text(encoding="utf-8")
 EXAMPLE = re.compile(r"<!-- example: (?P<path>[^ ]+) -->\n```[a-z]*\n(?P<body>.*?)```", re.S)
 PYTHON_BLOCK = re.compile(r"```python\n(?P<body>.*?)```", re.S)
+# Every document whose Python examples and command-line flags are checked.
+DOCUMENTS: dict[str, str] = {
+    path.relative_to(ROOT).as_posix(): path.read_text(encoding="utf-8")
+    for path in (
+        ROOT / "README.md",
+        ROOT / "AGENTS.md",
+        *sorted(
+            path
+            for path in (ROOT / "docs").glob("*.md")
+            if path.name not in {"DESIGN.md", "V3-ARCHITECTURE.md"}  # design history and plans
+        ),
+        *sorted((ROOT / "skills").glob("*/SKILL.md")),
+    )
+}
 BLOCKS = [
     pytest.param(match["body"], id=f"{name}-{number}")
-    for name, text in (("readme", README), ("guide", SCRIPTING))
+    for name, text in DOCUMENTS.items()
     for number, match in enumerate(PYTHON_BLOCK.finditer(text), start=1)
 ]
-# Names the examples use for objects of each class.
-OWNERS: dict[str, type] = {
-    "page": sync.Page,
-    "help_page": sync.Page,
-    "other": sync.Page,
-    "browser": sync.Browser,
-    "card": sync.Element,
-    "first": sync.Element,
-    "checkout": sync.Frame,
-}
-ATTRIBUTE = re.compile(rf"\b({'|'.join(OWNERS)})\.([a-z_]+)")
 FOREIGN_FLAGS = frozenset(
     {
         "--add-host",
         "--all-extras",
         "--build",
+        "--count",
         "--directory",
         "--dns",
         "--init",
+        "--junitxml",
+        "--locked",
         "--rm",
         "--scale",
         "--shm-size",
+        "--strict",
         "--with-deps",
     }
 )
+
+# Options of nauto 2 that the migration guide says are gone.
+REMOVED_FLAGS = frozenset({"--burst"})
 
 
 # ---------------------------------------------------------------- README
@@ -78,16 +89,15 @@ def test_every_setting_is_documented() -> None:
             assert f"`NAUTO_{name.upper()}`" in README, name
     for name in NetworkPolicy.model_fields:
         assert f"`NAUTO_NETWORK__{name.upper()}`" in README, name
-    for name in ServerSettings.model_fields:
-        if name != "smtp":
-            assert f"`NAUTO_{name.upper()}`" in README, name
-    for name in SmtpSettings.model_fields:
-        assert f"NAUTO_SMTP_{name.upper()}" in README, name
+    cluster = (ROOT / "docs" / "CLUSTER.md").read_text(encoding="utf-8")
+    for name in ClusterSettings.model_fields:
+        assert f"`NAUTO_{name.upper()}`" in README, name
+        assert f"| `{name}` | `NAUTO_{name.upper()}` |" in cluster, name
 
 
 # ---------------------------------------------------------------- examples in both documents
 def test_there_are_examples() -> None:
-    assert len(BLOCKS) >= 20
+    assert len(BLOCKS) >= 30
 
 
 @pytest.mark.parametrize("body", BLOCKS)
@@ -97,16 +107,30 @@ def test_python_examples_parse(body: str) -> None:
 
 @pytest.mark.parametrize("body", BLOCKS)
 def test_examples_only_use_api_that_exists(body: str) -> None:
-    for owner, member in ATTRIBUTE.findall(body):
-        assert hasattr(OWNERS[owner], member), f"{owner}.{member} does not exist"
-    for member in re.findall(r"\bnauto\.(\w+)", body):
-        assert hasattr(nauto, member), f"nauto.{member} does not exist"
+    assert not problems(body)
+
+
+def test_the_api_check_catches_mistakes() -> None:
+    wrong = (
+        "page.goto('/', wait='load')\n"
+        "page.find('.a').filter(text='x').click()\n"
+        "expect(page.find('#r')).to_have_txt('x')\n"
+        "nauto.run(task, headles=True)\n"
+        "browser.page.clik('#a')\n"
+    )
+    assert problems(wrong) == [
+        "Element.filter() takes no keyword 'text'",
+        "Page.clik does not exist",
+        "Page.goto() takes no keyword 'wait'",
+        "expect(...).to_have_txt does not exist",
+    ]
+    assert problems("nauto.run(task, headless=True, slow_mo=100)") == []
 
 
 # ---------------------------------------------------------------- docs/SCRIPTING.md
 @pytest.mark.parametrize(("async_name", "sync_name"), list(_generate.CLASSES.items()))
 def test_the_guide_documents_every_method(async_name: str, sync_name: str) -> None:
-    from nauto.automation import aio
+    from nauto.api import aio
 
     names = [name for name, _ in _generate._members(getattr(aio, async_name))]
     if sync_name == "Page":
@@ -129,9 +153,14 @@ def test_documented_command_line_options_exist() -> None:
             known.update(action.option_strings)
             if isinstance(action, argparse._SubParsersAction):
                 parsers.extend(action.choices.values())
-    for text in (README, SCRIPTING):
+    plugin = (ROOT / "src" / "nauto" / "testing" / "plugin.py").read_text(encoding="utf-8")
+    known.update(re.findall(r'addoption\(\s*"(--[a-z-]+)"', plugin))  # the pytest plugin's
+    for name, text in DOCUMENTS.items():
         for flag in set(re.findall(r"(?<![\w-])--[a-z][a-z-]*[a-z]", text)):
-            assert flag in known or flag in FOREIGN_FLAGS, f"{flag} is not a nauto option"
+            removed = name == "docs/MIGRATING.md" and flag in REMOVED_FLAGS
+            assert flag in known or flag in FOREIGN_FLAGS or removed, (
+                f"{name}: {flag} is not a nauto option"
+            )
 
 
 def test_the_conversion_table_matches_the_code() -> None:
@@ -147,3 +176,13 @@ def test_the_conversion_table_matches_the_code() -> None:
     }
     for word in ("`true`/`false`", "`yes`/`no`", "`on`/`off`", "`1`/`0`"):
         assert word in SCRIPTING
+
+
+def test_the_capability_matrix_is_current() -> None:
+    from nauto.drivers import capability_matrix
+
+    browsers = (ROOT / "docs" / "BROWSERS.md").read_text(encoding="utf-8")
+    section = browsers.split("<!-- capabilities -->\n", 1)[1].split("<!-- /capabilities -->")[0]
+    assert section == capability_matrix(), (
+        "run: python -c 'from nauto.drivers import capability_matrix; print(capability_matrix())'"
+    )

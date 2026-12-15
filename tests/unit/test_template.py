@@ -3,9 +3,9 @@ from __future__ import annotations
 import pytest
 from pydantic import ValidationError
 
-from nauto import ir
-from nauto.errors import TemplateError
-from nauto.template import references, render, render_step
+from nauto.core.errors import TemplateError
+from nauto.workflows import ir
+from nauto.workflows.template import references, render, render_step
 
 
 def test_render_substitutes_and_escapes() -> None:
