@@ -133,6 +133,9 @@ def _function(expression: str, params: str) -> str:
     )
 
 
+_HISTORY_NOT_READY: Final = frozenset({"timeout", "no such history entry"})
+
+
 @dataclass(frozen=True, slots=True)
 class BidiTarget:
     """The ``native`` object of WebDriver pages and contexts: the BiDi connection and the
@@ -611,8 +614,25 @@ class WebDriverPage:
 
     async def _traverse(self, delta: int, wait_until: WaitUntil, timeout_ms: float | None) -> None:
         before = await self._refresh_url()
-        await self._send("browsingContext.traverseHistory", {"context": self.id, "delta": delta})
         deadline = time.monotonic() + _seconds(timeout_ms, self._navigation_ms)
+        while True:
+            try:
+                await self._send(
+                    "browsingContext.traverseHistory", {"context": self.id, "delta": delta}
+                )
+                break
+            except BidiError as exc:
+                # Right after a navigation, Firefox may not have recorded the new history
+                # entry yet ("History was not updated ...", "no such history entry"). Retry
+                # within the timeout; if the page moved after all, it is done (never
+                # traverse twice).
+                if exc.details.get("error") not in _HISTORY_NOT_READY:
+                    raise
+                await asyncio.sleep(0.1)
+                if await self._refresh_url() != before:
+                    break
+                if time.monotonic() >= deadline:
+                    raise
         while await self._refresh_url() == before and time.monotonic() < deadline:  # noqa: ASYNC110 - polls the browser
             await asyncio.sleep(0.05)
         if wait_until != "commit":
