@@ -2,7 +2,7 @@ name: ci
 
 on:
   push:
-    branches: [master]
+    branches: [main, "release/**"]
   pull_request:
 
 permissions:
@@ -42,7 +42,7 @@ jobs:
 
   browsers:
     # The example browser tests (examples/tests) in every browser engine, via the pytest
-    # plugin. The full suite above runs on Chromium.
+    # plugin. The full suite above runs on Chromium. macOS runs in macos.yml, on demand.
     name: browsers (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     strategy:
@@ -55,9 +55,6 @@ jobs:
           - os: windows-2025
             install: echo "Chrome and Edge are preinstalled"
             browsers: --browser chrome --browser msedge
-          - os: macos-15
-            install: uv run playwright install webkit
-            browsers: --browser webkit
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
@@ -85,9 +82,6 @@ jobs:
           - os: windows-2025
             install: echo "Chrome, Edge, Firefox and their drivers are preinstalled"
             browsers: chrome,msedge,firefox@webdriver,chrome@webdriver,msedge@webdriver
-          - os: macos-15
-            install: uv run playwright install webkit && sudo safaridriver --enable
-            browsers: webkit,safari
     env:
       NAUTO_CONFORMANCE_BROWSERS: ${{ matrix.browsers }}
     steps:

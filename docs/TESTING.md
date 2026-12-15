@@ -159,5 +159,5 @@ With `pytest-xdist`, `pytest -n 4` runs four worker processes, each with its own
 In CI, install the browsers you test (`playwright install --with-deps chromium firefox
 webkit`), run `pytest --browser chromium --browser firefox --browser webkit --junitxml
 report.xml`, and keep `nauto-artifacts/` as a build artifact for failures.
-`.github/workflows/ci.yml` runs this repository's examples that way on Linux, Windows and
-macOS.
+`.github/workflows/ci.yml` runs this repository's examples that way on Linux and Windows,
+and `.github/workflows/macos.yml` on macOS, on demand.

@@ -729,5 +729,6 @@ still to be recorded here.
 CI (`.github/workflows/ci.yml`) runs ruff, `mypy --strict`, the reference freshness
 check and the full suite on Python 3.11 to 3.13 with Chromium's sandbox enabled; runs the
 example tests and the conformance suite on Linux (Chromium, Firefox, WebKit, Firefox and
-Chrome over WebDriver), Windows (Chrome, Edge) and macOS (WebKit, Safari); and builds and
-tests the UI.
+Chrome over WebDriver) and Windows (Chrome, Edge); and builds and tests the UI.
+`.github/workflows/macos.yml` runs the same on macOS (WebKit, and Safari where
+`safaridriver` speaks BiDi) on demand, since macOS runners may never start a job.
