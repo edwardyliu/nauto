@@ -15,7 +15,7 @@
 A task is a function whose **first parameter receives the page** (each run gets a fresh,
 isolated browser session) and whose **other parameters are its inputs**. Inputs come
 from Python (``nauto.run(sign_up, {"name": "Ada"})``), the command line
-(``--var name=Ada``), data files (one run per row) or the job service. Values that
+(``--var name=Ada``), data files (one run per row) or the cluster. Values that
 arrive as text are converted to the parameter's annotated type: ``int``, ``float``,
 ``bool`` (``true/false``, ``yes/no``, ``1/0``), ``Path``, ``date``/``datetime`` (ISO),
 ``list[...]``/``tuple[...]`` (comma-separated or a JSON array), ``dict`` (a JSON object),

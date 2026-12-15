@@ -17,7 +17,7 @@ For a :class:`~nauto.engine.jobs.TaskRun` the runner hands the job's isolated se
 Cancellation (job timeout, Ctrl+C, fail-fast) sets the context's cancelled flag: a
 synchronous task stops with :class:`~nauto.core.errors.TaskCancelledError` at its next browser
 call. A task stuck in pure Python cannot be interrupted; its daemon thread is abandoned
-when the job ends (the job service runs tasks in a separate process it can kill).
+when the job ends (the cluster runs tasks in a separate process it can kill).
 """
 
 from __future__ import annotations

@@ -124,6 +124,7 @@ class ScriptHost:
         on_event: Callable[[RunEvent], None],
         on_log: Callable[[str, str], None],
         timeout: float | None = None,
+        stop: Callable[[], bool] | None = None,
     ) -> RunReport:
         """Run ``spec``; events and task-level log lines are passed on as they arrive."""
         jobs = {str(job["id"]): str(job["name"]) for job in spec["jobs"]}
@@ -162,6 +163,8 @@ class ScriptHost:
                 try:
                     raw = lines.get(timeout=0.5)  # short waits keep the thread interruptible
                 except queue.Empty:
+                    if stop is not None and stop():
+                        raise ScriptHostError("the run was cancelled") from None
                     if deadline is not None and time.monotonic() > deadline:
                         raise ScriptHostError(
                             f"the script did not finish within {timeout:g}s"

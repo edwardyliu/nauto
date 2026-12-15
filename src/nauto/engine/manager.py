@@ -177,7 +177,7 @@ class SessionManager:
     ) -> ManagedSession:
         """Open a session in ``browser`` (a spec or name; the config's browser when
         ``None``), optionally ``name``-d, recording its actions unless ``record=False``."""
-        spec = BrowserSpec.parse(browser) if isinstance(browser, str) else browser
+        spec = self.config.browser_spec(browser) if isinstance(browser, str) else browser
         spec = spec or self.config.spec
         async with self._lock:
             if len(self._sessions) >= self.max_sessions:

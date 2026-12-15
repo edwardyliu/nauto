@@ -33,6 +33,7 @@ import logging
 import os
 import sys
 import threading
+from dataclasses import replace
 from pathlib import Path
 from typing import IO, Any, Final
 
@@ -146,7 +147,10 @@ def _run(spec: dict[str, Any], channel: Channel) -> int:
         return 1
     config = RunnerConfig.model_validate(spec["config"])
     jobs = [
-        Job.of_task(task, job.get("inputs", {}), id=job["id"], name=job["name"])
+        replace(
+            Job.of_task(task, job.get("inputs", {}), id=job["id"], name=job["name"]),
+            browser=config.browser_spec(job["browser"]) if job.get("browser") else None,
+        )
         for job in spec["jobs"]
     ]
     report = asyncio.run(Runner(config, on_event=channel.event).run(jobs))

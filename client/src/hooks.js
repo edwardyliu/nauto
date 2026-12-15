@@ -27,7 +27,9 @@ export function usePolling(callback, delay, active = true) {
   }, [delay, active])
 }
 
-const TABS = ['run', 'tasks', 'scripts']
+const TABS = ['tasks', 'scripts']
+// Older links: #/runs/<id> is what nauto submit prints.
+const ALIASES = { runs: 'tasks', run: 'tasks' }
 
 function readHash() {
   const parts = window.location.hash
@@ -41,7 +43,8 @@ function readHash() {
         return part
       }
     })
-  const tab = TABS.includes(parts[0]) ? parts[0] : 'run'
+  const named = ALIASES[parts[0]] ?? parts[0]
+  const tab = TABS.includes(named) ? named : 'tasks'
   return { tab, id: parts.slice(1).join('/') || null }
 }
 

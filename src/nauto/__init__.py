@@ -17,7 +17,7 @@ Write a task::
 
 Run it: ``python search.py`` or ``nauto run search.py`` (a browser window opens), from
 Python with ``nauto.run(search, {"query": "nauto"})`` (one dict per run: pass a list to
-run many in parallel), or on the job service, unchanged, with ``nauto submit search.py``.
+run many in parallel), or on the cluster, unchanged, with ``nauto submit search.py``.
 
 Outside tasks, ``with nauto.browser() as browser:`` opens a session directly. JSON, XML
 and CSV workflows (``nauto.load``) and the async :class:`Runner` remain available.

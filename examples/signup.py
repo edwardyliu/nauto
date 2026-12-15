@@ -3,7 +3,7 @@
 Serve the demo site first:     python -m http.server 8000 --directory examples/site
 Run it (a browser opens):      python examples/signup.py --var name="Grace Hopper"
 One run per row, 3 at a time:  nauto run examples/signup.py --data examples/users.csv -j 3
-On a nauto job service:        nauto submit examples/signup.py --data examples/users.csv
+On a nauto cluster:            nauto submit examples/signup.py --data examples/users.csv
 """
 
 import nauto

@@ -1,9 +1,9 @@
-"""``nauto submit``: run a script on a nauto job service and follow it.
+"""``nauto submit``: run a script on a nauto cluster and follow it.
 
-The script you run locally with ``nauto run script.py`` runs on the service unchanged:
-its workers run one job per data row, in parallel, and stream progress back. The script
-is checked locally first (statically: it is not run here), then sent to ``POST
-/api/run`` with ``Authorization: Bearer $NAUTO_API_TOKEN``; the task's live log is
+The script you run locally with ``nauto run script.py`` runs on the cluster unchanged:
+its workers run one job per data row and browser, in parallel, and stream progress back.
+The script is checked locally first (statically: it is not run here), then sent to ``POST
+/api/runs`` with ``Authorization: Bearer $NAUTO_API_TOKEN``; the run's live log is
 printed until it ends. Exit codes: 0 passed, 1 failed, 2 invalid or refused.
 """
 
@@ -28,7 +28,7 @@ from nauto.workflows.parsers import read_text
 
 __all__ = ["Client", "ServiceError", "submit_script"]
 
-_TERMINAL: Final = frozenset({"passed", "failed", "error"})
+_TERMINAL: Final = frozenset({"passed", "failed", "error", "cancelled"})
 _POLL: Final = 1.0
 _TIMEOUT: Final = 30.0
 _PREVIEW: Final = 160
@@ -43,7 +43,7 @@ class ServiceError(Exception):
 
 
 class Client:
-    """A minimal JSON client for the job service API."""
+    """A minimal JSON client for the cluster gateway's API."""
 
     def __init__(self, server: str, token: str | None = None) -> None:
         parts = urlsplit(server)
@@ -78,9 +78,7 @@ class Client:
             text = payload.get("message") if isinstance(payload, dict) else None
             raise ServiceError(text or f"HTTP {exc.code}", exc.code) from None
         except urllib.error.URLError as exc:
-            raise ConfigError(
-                f"cannot reach the job service at {self.base}: {exc.reason}"
-            ) from None
+            raise ConfigError(f"cannot reach the cluster at {self.base}: {exc.reason}") from None
 
 
 def _slug(stem: str) -> str:
@@ -108,6 +106,7 @@ def submit_script(
     task: str | None = None,
     inputs: Mapping[str, str] | None = None,
     rows: Sequence[Mapping[str, str]] | None = None,
+    browsers: Sequence[str] = (),
     follow: bool = True,
     out: IO[str] | None = None,
 ) -> int:
@@ -122,47 +121,54 @@ def submit_script(
         print("warning: sending the access token over plain HTTP", file=sys.stderr)
     client = Client(server, token)
     body: dict[str, Any] = {
-        "script": {"format": "python", "source": source, "name": _slug(path.stem)},
+        "script": {"source": source, "filename": f"{_slug(path.stem).replace('-', '_')}.py"},
         "task": chosen.name,
-        "variables": dict(inputs or {}),
+        "inputs": dict(inputs or {}),
     }
     if rows:
         body["rows"] = [dict(row) for row in rows]
+    if browsers:
+        body["browsers"] = list(browsers)
     try:
-        reply = client.request("POST", "/api/run", body)
+        reply = client.request("POST", "/api/runs", body)
     except ServiceError as exc:
-        print(f"error: the service refused the script: {exc}", file=sys.stderr)
+        print(f"error: the cluster refused the script: {exc}", file=sys.stderr)
         return 2
-    task_id = str(reply["data"]["task_id"])
-    print(f"submitted {path.name} ({chosen.name}) as task {task_id}", file=stream)
-    print(f"  watch it: {client.base}/#/tasks/{quote(task_id)}", file=stream)
+    data = reply["data"]
+    run_id = str(data["run_id"])
+    print(
+        f"submitted {path.name} ({chosen.name}) as run {run_id} ({data['jobs']} jobs)", file=stream
+    )
+    if data.get("warning"):
+        print(f"  warning: {data['warning']}", file=stream)
+    print(f"  watch it: {client.base}/#/runs/{quote(run_id)}", file=stream)
     if not follow:
         return 0
-    return follow_task(client, task_id, stream)
+    return follow_run(client, run_id, stream)
 
 
-def follow_task(client: Client, task_id: str, out: IO[str]) -> int:
-    """Print the task's log until it ends; return 0 if it passed."""
+def follow_run(client: Client, run_id: str, out: IO[str]) -> int:
+    """Print the run's log until it ends; return 0 if it passed."""
     cursor = "0"
     while True:
-        record = client.request("GET", f"/api/tasks/{quote(task_id)}")["data"]
-        cursor = _print_events(client, task_id, cursor, out)
+        record = client.request("GET", f"/api/runs/{quote(run_id)}")["data"]
+        cursor = _print_events(client, run_id, cursor, out)
         if record["status"] in _TERMINAL:
-            _print_events(client, task_id, cursor, out)
+            _print_events(client, run_id, cursor, out)
             return _print_summary(record, out)
         time.sleep(_POLL)
 
 
-def _print_events(client: Client, task_id: str, cursor: str, out: IO[str]) -> str:
+def _print_events(client: Client, run_id: str, cursor: str, out: IO[str]) -> str:
     while True:
-        page = client.request("GET", f"/api/tasks/{quote(task_id)}/events?after={quote(cursor)}")[
+        page = client.request("GET", f"/api/runs/{quote(run_id)}/events?after={quote(cursor)}")[
             "data"
         ]
         for event in page["events"]:
             _print_event(event, out)
-        if page["next"] == cursor or not page["events"]:
-            return str(page["next"])
-        cursor = str(page["next"])
+        if page["cursor"] == cursor or not page["events"]:
+            return str(page["cursor"])
+        cursor = str(page["cursor"])
 
 
 def _print_event(event: Mapping[str, Any], out: IO[str]) -> None:
@@ -189,9 +195,9 @@ def _print_summary(record: Mapping[str, Any], out: IO[str]) -> int:
         if row["status"] == "passed" and row.get("value") is not None:
             text = json.dumps(row["value"], ensure_ascii=False)
             detail = "-> " + (text if len(text) <= _PREVIEW else text[: _PREVIEW - 3] + "...")
-        print(f"{symbol}  {row['usrId']}  {detail}".rstrip(), file=out)
+        print(f"{symbol}  {row.get('name')}  {detail}".rstrip(), file=out)
     if status == "error":
-        print(f"error: {record.get('error') or 'the task stopped'}", file=out)
+        print(f"error: {record.get('error') or 'the run stopped'}", file=out)
         return 1
     print(f"{result.get('passed', 0)} passed, {result.get('failed', 0)} failed", file=out)
     return 0 if status == "passed" else 1

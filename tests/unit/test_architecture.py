@@ -1,6 +1,6 @@
 """The dependency rule, enforced: each layer imports only the layers below it.
 
-    core  <-  drivers, workflows  <-  api  <-  engine  <-  scripting, cli, client, server
+    core  <-  drivers, workflows  <-  api  <-  engine  <-  scripting, mcp, cli, client, cluster
 
 Only the Playwright driver imports Playwright, and the API reaches browsers only through
 the driver port (``nauto.drivers.base``), so another driver can never require changes to
@@ -91,12 +91,15 @@ def test_imports_point_down(module: str) -> None:
     for name in _imports(module, MODULES[module]):
         if name.split(".")[0] == "playwright" and not _within(module, "nauto.drivers.playwright"):
             problems.append(f"{name} (only nauto.drivers.playwright may import Playwright)")
+        web = name.split(".")[0] in {"starlette", "uvicorn"}
+        if web and not _within(module, "nauto.cluster.gateway", "nauto.cluster.cli", "nauto.mcp"):
+            problems.append(f"{name} (only the gateway and the MCP server's HTTP mode serve HTTP)")
         if not _within(name, "nauto"):
             continue
         if allowed is not None and not _within(name, *allowed):
             problems.append(f"{name} (allowed: {', '.join(allowed)})")
-        framework = ("nauto.server", "nauto.cli", "nauto.client")
+        framework = ("nauto.cluster", "nauto.cli", "nauto.client")
         # nauto.main() imports the CLI lazily; nothing else in the library may.
         if _within(name, *framework) and not _within(module, *framework) and module != "nauto":
-            problems.append(f"{name} (the library never imports the CLI or the service)")
+            problems.append(f"{name} (the library never imports the CLI or the cluster)")
     assert not problems, f"{module} imports " + "; ".join(problems)

@@ -27,7 +27,7 @@ or ``.nth(i)``. Waits and visibility checks (``wait_for``, ``exists``, ``is_visi
 ``count``, ``attrs`` and ``all`` read every match. (``strict_selectors=False`` brings
 back first-match actions; workflows always use the first match.)
 
-Every action is recorded as a step (shown live in the job service and in reports) and
+Every action is recorded as a step (shown live in the cluster and in reports) and
 fails with :class:`nauto.ActionError`, :class:`nauto.TimeoutError` or, for ``assert_*``
 checks, :class:`nauto.CheckError`, each with a stable ``code`` and often a ``hint``.
 Timeouts are in **seconds**; ``None`` uses the run's defaults (``step_timeout``,

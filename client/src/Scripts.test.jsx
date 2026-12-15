@@ -29,17 +29,20 @@ const SCRIPTS = [
     workflows: [],
   },
   {
-    id: 'catalog/TEST/test_lut.json',
+    id: 'test_lut',
     format: 'json',
     editable: false,
     modified: 1,
     error: null,
     description: null,
     tasks: [],
-    workflows: [{ env: 'TEST', name: 'TEST LUT', description: null, steps: 4 }],
+    workflows: [
+      { env: null, name: 'TEST LUT', description: null, steps: 4 },
+      { env: null, name: 'TEST MOUSE', description: null, steps: 2 },
+    ],
   },
   {
-    id: 'catalog/demo/check.py',
+    id: 'check',
     format: 'python',
     editable: false,
     modified: 1,
@@ -99,15 +102,14 @@ let validate
 function routes() {
   return mockApi({
     'GET /api/session': () => ok({ required: false, authenticated: true }),
-    'GET /api/keys': () => json([]),
     'GET /api/config': () => ok(config),
-    'GET /api/tasks': () => ok([]),
-    'GET /api/tasks/*': (url) =>
-      url.includes('/events') ? ok({ events: [], next: '0' }) : ok({ ...task(), jobs: [] }),
+    'GET /api/runs': () => ok([]),
+    'GET /api/runs/*': (url) =>
+      url.includes('/events') ? ok({ events: [], cursor: '0' }) : ok({ ...task(), jobs: [] }),
     'GET /api/scripts': () => ok(SCRIPTS),
     'GET /api/scripts/hello': () => ok({ ...SCRIPTS[0], source: HELLO }),
-    'GET /api/scripts/catalog/TEST/test_lut.json': () => ok({ ...SCRIPTS[1], source: '{"name": "TEST LUT"}' }),
-    'GET /api/scripts/catalog/demo/check.py': () => ok({ ...SCRIPTS[2], source: '# check\n' }),
+    'GET /api/scripts/test_lut': () => ok({ ...SCRIPTS[1], source: '{"name": "TEST LUT"}' }),
+    'GET /api/scripts/check': () => ok({ ...SCRIPTS[2], source: '# check\n' }),
     'POST /api/scripts/validate': (url, options) => validate(JSON.parse(options.body)),
     'PUT /api/scripts/*': (url, options) => {
       const body = JSON.parse(options.body)
@@ -115,7 +117,7 @@ function routes() {
       return ok({ id, format: body.format, editable: true, modified: 2, error: null, tasks: [], workflows: [] }, 201)
     },
     'DELETE /api/scripts/*': () => ok({ id: 'hello' }),
-    'POST /api/run': () => ok({ job_id: 'abc123', task_id: 'abc123' }, 202),
+    'POST /api/runs': () => ok({ run_id: 'abc123', jobs: 2, browsers: ['chromium'] }, 202),
     'GET /api/reference': () => ok(REFERENCE),
   })
 }
@@ -175,7 +177,7 @@ test('a script without tasks cannot run', async () => {
   expect(screen.getByRole('button', { name: 'Run' }).disabled).toBe(true)
 })
 
-test('runs a task with inputs, once per data row, and opens the task', async () => {
+test('runs a task with inputs, once per data row, and opens the run', async () => {
   window.history.replaceState(null, '', '/#/scripts/hello')
   render(<App />)
   await waitFor(() => expect(editor().value).toBe(HELLO))
@@ -189,42 +191,50 @@ test('runs a task with inputs, once per data row, and opens the task', async () 
   })
   fireEvent.click(within(dialog).getByRole('button', { name: 'Run' }))
   await waitFor(() => expect(window.location.hash).toBe('#/tasks/abc123'))
-  expect(bodyOf('POST', '/api/run')).toEqual({
-    script: { format: 'python', source: HELLO, name: 'hello' },
+  expect(bodyOf('POST', '/api/runs')).toEqual({
+    script: { source: HELLO, filename: 'hello.py' },
     task: 'hello',
-    variables: { who: 'Ada' },
+    inputs: { who: 'Ada' },
     rows: [{ who: 'ada' }, { who: 'grace' }],
+    browsers: ['chromium'],
   })
 })
 
-test('catalog Python scripts run by id', async () => {
-  window.history.replaceState(null, '', '/#/scripts/catalog/demo/check.py')
+test('read-only Python scripts run by id', async () => {
+  window.history.replaceState(null, '', '/#/scripts/check')
   render(<App />)
   await waitFor(() => expect(editor().value).toBe('# check\n'))
   expect(editor().readOnly).toBe(true)
   fireEvent.click(screen.getByRole('button', { name: 'Run' }))
   fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Run' }))
   await waitFor(() =>
-    expect(bodyOf('POST', '/api/run')).toEqual({ script_id: 'catalog/demo/check.py', task: 'check', variables: {} }),
+    expect(bodyOf('POST', '/api/runs')).toEqual({ script: { id: 'check' }, task: 'check', browsers: ['chromium'] }),
   )
 })
 
-test('catalog workflows are read-only and run by workflow name', async () => {
-  window.history.replaceState(null, '', '/#/scripts/catalog/TEST/test_lut.json')
+test('read-only workflows run by id, all or one, in the chosen browsers', async () => {
+  window.history.replaceState(null, '', '/#/scripts/test_lut')
   render(<App />)
   await waitFor(() => expect(editor().value).toBe('{"name": "TEST LUT"}'))
   expect(editor().readOnly).toBe(true)
   expect(screen.queryByRole('button', { name: 'Save' })).toBeNull()
-  expect(screen.getByText('read-only catalog script')).toBeTruthy()
+  expect(screen.getByText('read-only script')).toBeTruthy()
   fireEvent.click(screen.getByRole('button', { name: 'Run' }))
-  fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Run' }))
+  const dialog = await screen.findByRole('dialog')
+  fireEvent.change(within(dialog).getByLabelText('Browsers'), { target: { value: 'chromium, firefox' } })
+  fireEvent.change(within(dialog).getByLabelText('Variables'), { target: { value: 'user=ada' } })
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Run' }))
   await waitFor(() =>
-    expect(bodyOf('POST', '/api/run')).toEqual({ workflow: { env: 'TEST', name: 'TEST LUT' }, variables: '' }),
+    expect(bodyOf('POST', '/api/runs')).toEqual({
+      workflows: { id: 'test_lut' },
+      inputs: { user: 'ada' },
+      browsers: ['chromium', 'firefox'],
+    }),
   )
 })
 
-test('duplicates a catalog script into the library', async () => {
-  window.history.replaceState(null, '', '/#/scripts/catalog/TEST/test_lut.json')
+test('duplicates a read-only script into a new one', async () => {
+  window.history.replaceState(null, '', '/#/scripts/test_lut')
   render(<App />)
   await waitFor(() => expect(editor().value).toBe('{"name": "TEST LUT"}'))
   fireEvent.click(screen.getByRole('button', { name: 'Duplicate' }))
@@ -264,7 +274,7 @@ test('the reference lists the Python API and inserts calls', async () => {
 })
 
 test('the reference shows actions for workflow formats', async () => {
-  window.history.replaceState(null, '', '/#/scripts/catalog/TEST/test_lut.json')
+  window.history.replaceState(null, '', '/#/scripts/test_lut')
   render(<App />)
   await waitFor(() => expect(editor().value).toBe('{"name": "TEST LUT"}'))
   fireEvent.click(screen.getByRole('button', { name: 'Reference' }))
@@ -273,10 +283,10 @@ test('the reference shows actions for workflow formats', async () => {
   expect(within(panel).getByText('warn → log(level="warning")')).toBeTruthy()
 })
 
-test('read-only services hide editing', async () => {
+test('read-only clusters hide editing', async () => {
   config = { ...CONFIG, editable: false }
   render(<App />)
-  expect(await screen.findByText('Catalog (read-only)')).toBeTruthy()
+  expect(await screen.findByText('Library (read-only)')).toBeTruthy()
   expect(screen.queryByRole('button', { name: 'New script' })).toBeNull()
   expect(screen.queryByText('My scripts')).toBeNull()
 })

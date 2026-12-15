@@ -1,6 +1,6 @@
 """``nauto.log``: messages from scripts.
 
-Inside a task the message goes to the job's log (shown live in the job service and by
+Inside a task the message goes to the job's log (shown live in the cluster and by
 ``nauto run``) and to its ``outputs``; secrets are masked. Outside a run it is written
 to the ``nauto.script`` logger.
 """

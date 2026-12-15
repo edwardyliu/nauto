@@ -20,7 +20,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_valida
 from nauto.core.environment import scrubbed_environment
 from nauto.core.errors import ConfigError
 from nauto.core.options import ContextOptions, LaunchOptions, ProxySettings
-from nauto.core.specs import BrowserSpec
+from nauto.core.specs import DEFAULT_DRIVER, BrowserSpec
 
 __all__ = [
     "BrowserName",
@@ -241,6 +241,17 @@ class RunnerConfig(BaseModel):
     def spec(self) -> BrowserSpec:
         """The browser to run (``browser`` and ``channel``) as a :class:`BrowserSpec`."""
         return BrowserSpec(browser=self.browser, channel=self.channel, driver=self.driver)
+
+    def browser_spec(self, text: str | None) -> BrowserSpec:
+        """Parse a browser name (``firefox``, ``chrome@webdriver``) for this configuration:
+        a name without ``@driver`` uses the configured ``driver`` when it is not the
+        default one. ``None`` is :attr:`spec`."""
+        if text is None:
+            return self.spec
+        spec = BrowserSpec.parse(text)
+        if "@" not in text and self.driver != DEFAULT_DRIVER and spec.driver == DEFAULT_DRIVER:
+            spec = spec.model_copy(update={"driver": self.driver})
+        return spec
 
     def launch_options(self, *, egress_proxy: str | None = None) -> LaunchOptions:
         """How drivers launch browsers for this configuration. With ``egress_proxy`` (the

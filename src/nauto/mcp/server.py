@@ -157,11 +157,15 @@ _ACTS: Final = ToolAnnotations(read_only_hint=False, destructive_hint=False, ope
 _LOCAL: Final = ToolAnnotations(read_only_hint=False, destructive_hint=False, open_world_hint=False)
 
 
-def build_server(options: ServerOptions | None = None) -> MCPServer[Any]:
-    """The MCP server with every nauto tool registered."""
+def build_server(
+    options: ServerOptions | None = None, *, manager: SessionManager | None = None
+) -> MCPServer[Any]:
+    """The MCP server with every nauto tool registered. ``manager`` holds the sessions
+    (a cluster worker passes its own and closes it); by default the server makes one and
+    closes it when it shuts down."""
     settings = options or ServerOptions()
     config = settings.runner_config()
-    state: dict[str, Any] = {}
+    state: dict[str, Any] = {} if manager is None else {"manager": manager}
     tabs: dict[str, int] = {}
 
     @contextlib.asynccontextmanager

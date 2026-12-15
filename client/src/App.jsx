@@ -1,28 +1,18 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 
-import {
-  fetchCatalog,
-  fetchConfig,
-  fetchSession,
-  fetchTasks,
-  fetchWorkers,
-  onAuthRequired,
-  signOut,
-  submitTask,
-} from './api.js'
+import { fetchConfig, fetchSession, fetchTasks, fetchWorkers, onAuthRequired, signOut } from './api.js'
 import { useHashLocation, usePolling } from './hooks.js'
 import { isActive, STATUS } from './status.js'
 import { AppTheme } from './theme.jsx'
 import AppShell from './components/AppShell.jsx'
 import Notification from './components/Notification.jsx'
-import OrdersTable from './components/OrdersTable.jsx'
 import ScriptsView from './components/ScriptsView.jsx'
 import SignIn from './components/SignIn.jsx'
 import TasksView from './components/TasksView.jsx'
 
-const DEFAULT_CONFIG = { editable: false, email: true, formats: ['python'], max_rows: 500, auth: false }
+const DEFAULT_CONFIG = { editable: false, formats: ['python'], max_rows: 1000, auth: false, default_browser: 'chromium' }
 const SEVERITY = { passed: 'success', failed: 'error', error: 'warning' }
-const OUTCOME = { passed: 'passed', failed: 'failed', error: 'stopped with an error' }
+const OUTCOME = { passed: 'passed', failed: 'failed', error: 'stopped with an error', cancelled: 'was cancelled' }
 // The browser's Notification API (not the snackbar component imported above).
 const canNotify = () => typeof globalThis.Notification === 'function'
 
@@ -67,10 +57,6 @@ function Workspace() {
 function Console({ onSignOut }) {
   const [location, navigate] = useHashLocation()
   const [config, setConfig] = useState(DEFAULT_CONFIG)
-  const [catalog, setCatalog] = useState([])
-  const [rows, setRows] = useState([])
-  const [receipt, setReceipt] = useState('')
-  const [busy, setBusy] = useState(false)
   const [notice, setNotice] = useState(null)
   const [tasks, setTasks] = useState([])
   const [tasksLoaded, setTasksLoaded] = useState(false)
@@ -80,23 +66,16 @@ function Console({ onSignOut }) {
   )
   const seen = useRef(new Map())
 
-  const loadCatalog = useCallback(() => {
-    fetchCatalog()
-      .then(setCatalog)
-      .catch((error) => setNotice({ severity: 'error', message: error.message }))
-  }, [])
-
   useEffect(() => {
-    loadCatalog()
     fetchConfig()
       .then(setConfig)
       .catch(() => setConfig(DEFAULT_CONFIG))
-  }, [loadCatalog])
+  }, [])
 
   const announce = useCallback(
     (task) => {
       const outcome = OUTCOME[task.status] ?? STATUS[task.status]?.label.toLowerCase() ?? task.status
-      const message = `Task ${task.title ? `"${task.title}"` : task.id} ${outcome}`
+      const message = `Run ${task.title ? `"${task.title}"` : task.id} ${outcome}`
       setNotice({
         severity: SEVERITY[task.status] ?? 'info',
         message: `${message} (${task.jobs_passed} passed, ${task.jobs_failed} failed)`,
@@ -143,24 +122,12 @@ function Console({ onSignOut }) {
   const queued = useCallback(
     (taskId) => {
       seen.current.set(taskId, 'queued')
-      setNotice({ severity: 'success', message: 'Task queued.', taskId })
+      setNotice({ severity: 'success', message: 'Run queued.', taskId })
       navigate('tasks', taskId)
       loadTasks().catch(() => {})
     },
     [navigate, loadTasks],
   )
-
-  const submit = async (kind) => {
-    setBusy(true)
-    setNotice({ severity: 'info', message: 'Submitting your request...' })
-    try {
-      queued(await submitTask(kind, receipt, rows))
-    } catch (error) {
-      setNotice({ severity: 'error', message: error.message })
-    } finally {
-      setBusy(false)
-    }
-  }
 
   const toggleDesktop = async () => {
     if (desktop) {
@@ -191,20 +158,6 @@ function Console({ onSignOut }) {
         onToggleDesktop={toggleDesktop}
         onSignOut={config.auth ? onSignOut : undefined}
       >
-        {location.tab === 'run' && (
-          <OrdersTable
-            busy={busy}
-            catalog={catalog}
-            email={config.email}
-            onScan={() => submit('scan')}
-            onSend={() => submit('job')}
-            onError={(message) => setNotice({ severity: 'error', message })}
-            receipt={receipt}
-            rows={rows}
-            setReceipt={setReceipt}
-            setRows={setRows}
-          />
-        )}
         {location.tab === 'tasks' && (
           <TasksView
             tasks={tasks}
@@ -224,7 +177,6 @@ function Console({ onSignOut }) {
             onSelect={(id) => navigate('scripts', id)}
             onQueued={queued}
             onNotice={onNotice}
-            onCatalogChanged={loadCatalog}
           />
         )}
       </AppShell>

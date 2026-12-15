@@ -12,8 +12,8 @@ import pytest
 import nauto
 from nauto.api import _generate, sync
 from nauto.cli import _parser
+from nauto.cluster.settings import ClusterSettings
 from nauto.core.config import NetworkPolicy, RunnerConfig
-from nauto.server.settings import ServerSettings, SmtpSettings
 from nauto.workflows.ir import ACTIONS, ALIASES
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -78,11 +78,10 @@ def test_every_setting_is_documented() -> None:
             assert f"`NAUTO_{name.upper()}`" in README, name
     for name in NetworkPolicy.model_fields:
         assert f"`NAUTO_NETWORK__{name.upper()}`" in README, name
-    for name in ServerSettings.model_fields:
-        if name != "smtp":
-            assert f"`NAUTO_{name.upper()}`" in README, name
-    for name in SmtpSettings.model_fields:
-        assert f"NAUTO_SMTP_{name.upper()}" in README, name
+    cluster = (ROOT / "docs" / "CLUSTER.md").read_text(encoding="utf-8")
+    for name in ClusterSettings.model_fields:
+        assert f"`NAUTO_{name.upper()}`" in README, name
+        assert f"| `{name}` | `NAUTO_{name.upper()}` |" in cluster, name
 
 
 # ---------------------------------------------------------------- examples in both documents

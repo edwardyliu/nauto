@@ -1,7 +1,8 @@
 # nauto 3: audit, target architecture and implementation plan
 
-Status: **Phases 1 to 4 done** on `refactor/nauto-v3` (each phase says what landed and
-how it differs from the plan); Phases 5 and 6 are proposals. This
+Status: **Phases 1 to 5 done** on `refactor/nauto-v3` (each phase says what landed and
+how it differs from the plan; Phase 5 leaves a list of follow-ups); Phase 6 is a
+proposal. This
 document is the reference for the nauto 3 work; each phase updates it.
 
 - [1. Goals](#1-goals)
@@ -688,6 +689,65 @@ Deviations and limits:
   matrix spreads across workers; killing a worker mid-run gets its jobs reclaimed and
   finished elsewhere; pytest grid mode runs the example suite against the stack; an MCP
   client works over HTTP.
+
+**Status: done, with follow-ups.** What landed:
+
+- `nauto.cluster` replaces `nauto.server`: `protocol.py` (run requests, jobs, session
+  commands), `store.py` (Redis Streams per browser label, consumer group `workers`, run
+  state, events, frames, workers, session routes), `worker.py`, `gateway.py` (Starlette),
+  `library.py` (the script library), `hosting.py` and `reference.py` (moved), `cli.py`
+  (`nauto serve` on uvicorn, `nauto worker`). Extra `cluster` (redis, starlette, uvicorn);
+  `server` is kept as an alias.
+- Runs fan out to one job per row × browser (× workflow, unless `chain`). Workers pull
+  only with free capacity, keep one warm `Runner`, run Python jobs of one run claimed
+  together in one script host, renew claims, take over idle claims, bury jobs after
+  `max_deliveries`, honour cancellation and drain on SIGTERM. Results are written with
+  `HSETNX`, so redelivered jobs are counted once.
+- Remote sessions: `POST /api/sessions` → a session job → the worker's MCP tool server
+  (`build_server(manager=…)`); tool calls relayed through per-worker command streams and
+  one-shot reply lists. `run_script`, `evaluate` and `upload_file` stay disabled.
+- Gateway: runs, results, cancel, events (cursor), SSE stream, frames on demand,
+  artifacts (filesystem, path-checked), workers, queues (waiting/running per label),
+  sessions, scripts, reference, config, health; token or signed expiring cookie; JSON
+  only, size limits, `Host` allow-list, security headers.
+- `RunnerConfig.browser_spec()` resolves labels with the configured driver;
+  `dump_workflow` moved to `nauto.workflows.ir`.
+- Removed: RQ, Flask, waitress, the orders/users endpoints, the DELTA/TEST catalog,
+  email reports, the orders UI and the v1 journal importer (journals now fail with a
+  hint to convert them with nauto 2). `examples/library/page_report.py` keeps the old
+  catalog's example script.
+- Web UI on the new API: Runs (workers with labels and load, cancel, browsers per run,
+  results with browser column) and Scripts (browsers and workflow choice in the run
+  dialog); `#/runs/<id>` links work. Compose: `gateway` and `worker` services, shared
+  `artifacts` volume, `NAUTO_LABELS`/`NAUTO_CAPACITY`/`NAUTO_DRAIN_SECONDS`,
+  `stop_grace_period`.
+- Tests: `tests/cluster` (21, fakeredis + fake driver + a real script host); the UI
+  suite rewritten (26). Docs: `docs/CLUSTER.md`, README, DESIGN, SCRIPTING.
+
+Deviations from the plan:
+
+- No `Broker` interface or in-memory broker: `RunStore` talks to `redis.asyncio`
+  directly and tests use fakeredis, which covers the stream semantics we rely on.
+- No WebSocket. Run events have an SSE stream for API clients; the web UI keeps
+  one-second cursor polling; live view is a polled JPEG whose request marks the job as
+  watched (workers store frames only then).
+- Results are keyed by job id, not job attempt; a session whose worker dies ends as
+  `SESSION_NOT_FOUND` when its route expires (no `SESSION_LOST` code yet).
+
+Verification: full suite 579 passed with Chrome; mypy strict and ruff clean; UI tests
+and build pass. On this Windows machine (no Docker running, no Redis server) a real
+gateway and two worker processes ran against fakeredis's TCP server: a 24-job matrix
+(2 workflows × 6 rows × Chrome and Firefox over WebDriver BiDi) passed, with Chrome jobs
+spread over both workers and Firefox only on the worker serving it; `nauto submit` ran
+a Python script in both browsers (12/12); a worker killed mid-run had its 3 claimed
+jobs taken over by the other (12/12 passed); a remote Firefox session was driven over
+HTTP; the web UI showed a live Firefox view. Not verified: the compose stack itself and
+a real Redis server.
+
+Follow-ups (not built): the `remote` driver and pytest grid mode, the MCP server over
+HTTP on the gateway, an S3 artifact store, OpenAPI, Prometheus metrics, a Helm chart
+with KEDA scaling, and a compose-stack run of the done criteria (100-job matrix,
+worker kill, grid mode).
 
 ### Phase 6: skills, generated reference and packaging (size S)
 

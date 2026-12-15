@@ -31,7 +31,7 @@ The same file runs three ways, unchanged:
 |---|---|
 | With Python | `python signup.py --var name="Ada Lovelace"`: a browser window opens and you watch it work |
 | With the CLI | `nauto run signup.py --data people.csv -j 4`: one run per row, four at a time |
-| On a nauto job service | `nauto submit signup.py --data people.csv`, or the web UI's **Scripts** page: workers run it in parallel, with live screenshots, logs and results |
+| On a nauto cluster | `nauto submit signup.py --data people.csv --browser chromium --browser firefox`, or the web UI's **Scripts** page: workers run it in parallel, with live screenshots, logs and results |
 
 Every example in this guide is checked by the test suite: the code parses, and every
 method it uses exists.
@@ -52,7 +52,7 @@ method it uses exists.
 12. [Logging](#12-logging)
 13. [Secrets](#13-secrets)
 14. [Running scripts on your machine](#14-running-scripts-on-your-machine)
-15. [Running scripts on the job service](#15-running-scripts-on-the-job-service)
+15. [Running scripts on the cluster](#15-running-scripts-on-the-cluster)
 16. [Using nauto from your own code](#16-using-nauto-from-your-own-code)
 17. [Debugging](#17-debugging)
 18. [API reference](#18-api-reference)
@@ -101,7 +101,7 @@ def order_history(page: nauto.Page, user: str) -> list[dict[str, str]]:
 
 A script may define several tasks; you then pick one with `--task NAME` (or in the web
 UI). Tasks must be defined at the top level of the file with the decorator, which is how
-the job service finds them without running the script.
+the cluster finds them without running the script.
 
 **`async def` tasks** receive an `AsyncPage` with the same methods as coroutines:
 
@@ -117,7 +117,7 @@ async def headline(page: nauto.AsyncPage, url: str = "https://example.com") -> s
 
 **`if __name__ == "__main__": nauto.main()`** gives the script its own command line, so
 `python script.py` runs it (with the options of `nauto run`). It does nothing when the
-script is loaded by `nauto run` or the job service.
+script is loaded by `nauto run` or the cluster.
 
 A script can import modules: installed packages, and modules next to it (on the job
 service, other scripts in its library). Code at the top level of the script runs once per
@@ -126,7 +126,7 @@ process, so keep it to definitions and cheap setup.
 ## 2. Inputs and results
 
 Inputs come from Python (`nauto.run(task, {"name": "Ada"})`), the command line (`--var
-name=Ada`), a data file (one run per row: `--data people.csv`) or the job service's run
+name=Ada`), a data file (one run per row: `--data people.csv`) or the cluster's run
 dialog. Values that arrive as text are converted to the parameter's annotated type:
 
 | Annotation | Accepted text |
@@ -486,7 +486,7 @@ def network(page: nauto.Page) -> dict[str, object]:
 
 Every URL a page or `fetch()` opens must pass the run's **network policy**: `http` and
 `https` only by default, plus host allow and deny lists and private-network blocking when
-configured (the job service blocks private networks unless its operator allows them).
+configured (the cluster blocks private networks unless its operator allows them).
 The policy protects you from the pages you visit; it does not restrict what your own
 Python code does.
 
@@ -541,8 +541,9 @@ def artifacts(page: nauto.Page) -> list[str]:
 Each call returns an `Artifact` with its `name`, `kind`, `size`, `path` (on disk) and
 `read_bytes()`. Locally they are written to `./nauto-artifacts/<job id>/` (`--artifacts
 DIR` to change it); a failed run adds a failure screenshot, and `--trace on` a Playwright
-trace. On the job service artifacts live in the worker's scratch directory for the
-duration of the task.
+trace. On the cluster they go to the shared `NAUTO_ARTIFACTS_DIR` when the operator sets
+one (the run's results then link to them), and otherwise to the worker's scratch
+directory for the duration of the jobs.
 
 ## 12. Logging
 
@@ -586,7 +587,7 @@ def sign_in(page: nauto.Page, user: str) -> None:
 `nauto.secret(name)` returns the value of the environment variable `NAME` (or
 `NAUTO_SECRET_NAME`), or of a secret given to the run (`--secret NAME`), and fails with a
 clear message when it is not set. From then on the value is masked as `***` in logs,
-step labels, error messages and results. On the job service, operators give workers
+step labels, error messages and results. On the cluster, operators give workers
 `NAUTO_SECRET_*` variables; they reach scripts and nothing else of the worker's
 configuration does.
 
@@ -640,28 +641,29 @@ Exit codes: 0 every run passed, 1 a run failed, 2 invalid input or configuration
 interrupted. All settings can also come from `NAUTO_*` environment variables (see the
 README's configuration reference).
 
-## 15. Running scripts on the job service
+## 15. Running scripts on the cluster
 
-The job service runs the same scripts at scale: an HTTP API with a web UI, Redis, and
-workers that each drive a pool of browsers (`docker compose up`, see the README).
+The cluster runs the same scripts at scale: a gateway with an HTTP API and a web UI,
+Redis, and workers that each drive a pool of browsers (`docker compose up`, see the
+README and [CLUSTER.md](CLUSTER.md)).
 
 - **Web UI.** On **Scripts**, write or paste a script (checked as you type: syntax errors
   with their line, and the tasks it defines with their inputs), save it to the library,
   and **Run** it: pick the task, fill in its inputs, and optionally paste data rows (one
-  parallel run per row). The **Tasks** page shows every run's progress, live
-  screenshots, logs and returned values.
+  parallel job per row) in one or more browsers. The **Runs** page shows every run's
+  progress, live screenshots, logs and returned values.
 - **`nauto submit`.** From your machine: `nauto submit signup.py --data people.csv
   --server https://nauto.example.com` sends the script, follows its log and prints the
-  results. The access token comes from `NAUTO_API_TOKEN`.
+  results; `--browser firefox` (repeatable) picks the browsers. The access token comes from `NAUTO_API_TOKEN`.
 
-On the service, scripts run **headless** in workers, in a separate process with a
+On the cluster, scripts run **headless** in workers, in a separate process with a
 minimal environment, and pages cannot reach private networks unless the operator allows
-it. Only the job service's operator decides which Python packages are installed (the
+it. Only the cluster's operator decides which Python packages are installed (the
 worker image) and which secrets workers hold (`NAUTO_SECRET_*`). A script can import
-modules from the service's script library.
+modules from the cluster's script library.
 
 Scripts are code: anyone who can submit one can run code on the workers. That is why
-the service requires an access token (`NAUTO_API_TOKEN`), and why it never runs a
+the gateway requires an access token (`NAUTO_API_TOKEN`), and why it never runs a
 script to find out what it contains: listing, checking and validating use static
 analysis only.
 
@@ -718,7 +720,7 @@ asyncio.run(main())
   shows only your script's frames.
 - **Try selectors** in an interactive session: `with nauto.browser() as b:` in a Python
   shell, then `b.page.goto(...)`, `b.page.count(".card")`.
-- **On the job service**: open the task, pick the job, and watch its live view and log.
+- **On the cluster**: open the run, pick the job, and watch its live view and log.
 
 ## 18. API reference
 

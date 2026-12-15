@@ -8,8 +8,9 @@ from pathlib import Path
 import pytest
 
 import nauto
-from nauto.cli import _config, _parser, dump_workflow, main, write_junit
+from nauto.cli import _config, _parser, main, write_junit
 from nauto.core.results import JobResult, RunReport, Status, StepResult, WorkflowResult
+from nauto.workflows.ir import dump_workflow
 from tests.support import EXAMPLES, flow
 
 

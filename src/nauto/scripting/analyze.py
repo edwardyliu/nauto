@@ -1,6 +1,6 @@
 """Static analysis of Python scripts: tasks, inputs and syntax errors without running them.
 
-The job service never runs a script to find out what it contains: listing, checking and
+The cluster never runs a script to find out what it contains: listing, checking and
 validating requests all use this module, which only builds a syntax tree
 (:func:`ast.parse`) and reads it. A task is found when a **top-level** function is
 decorated with ``@nauto.task`` (or ``@task`` imported from ``nauto``), with or without

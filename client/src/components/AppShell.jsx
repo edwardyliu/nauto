@@ -7,7 +7,6 @@ import MenuRounded from '@mui/icons-material/MenuRounded'
 import LogoutRounded from '@mui/icons-material/LogoutRounded'
 import NotificationsActiveRounded from '@mui/icons-material/NotificationsActiveRounded'
 import NotificationsOffOutlined from '@mui/icons-material/NotificationsOffOutlined'
-import PlayCircleOutlineRounded from '@mui/icons-material/PlayCircleOutlineRounded'
 import SettingsBrightnessOutlined from '@mui/icons-material/SettingsBrightnessOutlined'
 import AppBar from '@mui/material/AppBar'
 import Box from '@mui/material/Box'
@@ -30,8 +29,7 @@ import Logo from './Logo.jsx'
 
 const WIDTH = 240
 const NAV = [
-  { tab: 'run', label: 'Run', icon: PlayCircleOutlineRounded },
-  { tab: 'tasks', label: 'Tasks', icon: FormatListBulletedRounded },
+  { tab: 'tasks', label: 'Runs', icon: FormatListBulletedRounded },
   { tab: 'scripts', label: 'Scripts', icon: CodeRounded },
 ]
 
@@ -53,7 +51,7 @@ function Brand() {
 
 function WorkersSummary({ workers }) {
   if (workers === null) return null
-  const busy = workers.filter((worker) => worker.task_id).length
+  const busy = workers.filter((worker) => worker.inflight > 0).length
   const none = workers.length === 0
   return (
     <Box

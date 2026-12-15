@@ -25,11 +25,14 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-server = [
-    "flask>=3.1.3",
+cluster = [
     "redis>=8.2.0",
-    "rq>=3.1.0",
-    "waitress>=3.0.2",
+    "starlette>=1.0",
+    "uvicorn>=0.35",
+]
+# The v2 name of the cluster extra.
+server = [
+    "nauto[cluster]",
 ]
 mcp = [
     "mcp>=2.3,<3",
@@ -44,6 +47,7 @@ nauto = "nauto.testing.plugin"
 [dependency-groups]
 dev = [
     "fakeredis>=2.41.0",
+    "httpx>=0.29.0",
     "mypy>=2.4.1",
     "pytest>=9.2.0",
     "pytest-asyncio>=1.5.0",

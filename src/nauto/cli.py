@@ -5,10 +5,11 @@ Commands::
     nauto run FILE...        run a Python script's task, or JSON/XML/CSV workflows
     nauto validate FILE...   check scripts and workflows without running anything
     nauto new FILE.py        start a new script from a template
-    nauto submit FILE.py     run a script on a nauto job service (cluster)
+    nauto submit FILE.py     run a script on a nauto cluster
     nauto compile FILE       print a JSON/XML/CSV workflow as canonical JSON
     nauto actions [NAME]     list workflow actions, or describe one
-    nauto serve / worker     the job service (requires the ``server`` extra)
+    nauto mcp                browser sessions as tools for AI agents (``mcp`` extra)
+    nauto serve / worker     the cluster gateway and workers (``cluster`` extra)
 
 A script that ends with ``nauto.main()`` takes the ``run`` options itself:
 ``python script.py --var name=Ada``.
@@ -47,7 +48,13 @@ from nauto.scripting.analyze import analyze
 from nauto.scripting.loader import choose_task, load_script
 from nauto.scripting.local import task_jobs
 from nauto.scripting.task import Task
-from nauto.workflows.ir import ACTIONS, ALIASES, Workflow, action_name, templated_fields
+from nauto.workflows.ir import (
+    ACTIONS,
+    ALIASES,
+    Workflow,
+    dump_workflow,
+    templated_fields,
+)
 from nauto.workflows.parsers import Format, load, load_rows, read_text
 
 __all__ = ["main", "run_script_tasks"]
@@ -202,20 +209,25 @@ def _parser() -> argparse.ArgumentParser:
     new.add_argument("file", type=Path, metavar="FILE.py")
     new.add_argument("--force", action="store_true", help="overwrite an existing file")
 
-    submit = commands.add_parser("submit", help="run a script on a nauto job service")
+    submit = commands.add_parser("submit", help="run a script on a nauto cluster")
     submit.add_argument("file", type=Path, metavar="FILE.py")
     submit.add_argument(
         "--server",
         default=os.environ.get("NAUTO_SERVER", "http://127.0.0.1:5000"),
-        help="service URL (default: $NAUTO_SERVER or http://127.0.0.1:5000); the access "
+        help="gateway URL (default: $NAUTO_SERVER or http://127.0.0.1:5000); the access "
         "token is read from $NAUTO_API_TOKEN",
     )
     submit.add_argument("--task", metavar="NAME", help="the task to run (when there are several)")
     submit.add_argument("--var", action="append", type=_key_value, default=[], metavar="NAME=VALUE")
     submit.add_argument("--data", type=Path, metavar="FILE", help="CSV/TSV/JSON rows")
     submit.add_argument(
-        "--detach", action="store_true", help="print the task id and return at once"
+        "--browser",
+        action="append",
+        default=[],
+        metavar="NAME",
+        help="run in this browser (repeat for several); default: the cluster's",
     )
+    submit.add_argument("--detach", action="store_true", help="print the run id and return at once")
 
     compile_ = commands.add_parser("compile", help="print a workflow file as canonical JSON")
     compile_.add_argument("file", type=Path, metavar="FILE")
@@ -262,12 +274,13 @@ def _parser() -> argparse.ArgumentParser:
     )
     mcp.add_argument("--artifacts", type=Path, metavar="DIR", help="where screenshots go")
 
-    serve = commands.add_parser("serve", help="run the HTTP job service (needs nauto[server])")
+    serve = commands.add_parser(
+        "serve", help="run the cluster gateway: API, live view, web UI (nauto[cluster])"
+    )
     serve.add_argument("--host", default="127.0.0.1")
     serve.add_argument("--port", type=int, default=5000)
 
-    worker = commands.add_parser("worker", help="run a queue worker (needs nauto[server])")
-    worker.add_argument("--burst", action="store_true", help="exit when the queue is empty")
+    commands.add_parser("worker", help="run a cluster worker (nauto[cluster])")
     return parser
 
 
@@ -480,21 +493,6 @@ def _write_reports(report: RunReport, args: argparse.Namespace) -> None:
         write_junit(report, args.junit)
 
 
-def dump_workflow(workflow: Workflow) -> dict[str, Any]:
-    """Canonical JSON form of a workflow: defaults omitted, ``action`` always present."""
-    data: dict[str, Any] = workflow.model_dump(
-        mode="json", exclude_defaults=True, exclude={"steps"}
-    )
-    data["steps"] = [
-        {
-            "action": action_name(type(step)),
-            **step.model_dump(mode="json", exclude_defaults=True, exclude={"action"}),
-        }
-        for step in workflow.steps
-    ]
-    return data
-
-
 def _signature(params: Sequence[Any]) -> str:
     return ", ".join(
         param.name if param.default is None else f"{param.name}={param.default}" for param in params
@@ -603,6 +601,7 @@ def _cmd_submit(args: argparse.Namespace) -> int:
         task=args.task,
         inputs=dict(args.var),
         rows=load_rows(args.data) if args.data else None,
+        browsers=args.browser,
         follow=not args.detach,
     )
 
@@ -673,17 +672,22 @@ def _cmd_actions(args: argparse.Namespace) -> int:
 
 
 def _cmd_server(args: argparse.Namespace) -> int:
-    try:
-        from nauto.server import cli as server_cli
-    except ImportError as exc:  # pragma: no cover - depends on installed extras
+    import importlib.util
+
+    needed = ["redis", "starlette", "uvicorn"] if args.command == "serve" else ["redis"]
+    missing = [name for name in needed if importlib.util.find_spec(name) is None]
+    if missing:  # pragma: no cover - depends on installed extras
         print(
-            f"the job service needs the 'server' extra, e.g. pip install '.[server]' ({exc})",
+            "the cluster needs the 'cluster' extra: pip install 'nauto[cluster]' "
+            f"({', '.join(missing)} missing)",
             file=sys.stderr,
         )
         return EXIT_INVALID
+    from nauto.cluster import cli as cluster_cli
+
     if args.command == "serve":
-        return server_cli.serve(host=args.host, port=args.port)
-    return server_cli.work(burst=args.burst)
+        return cluster_cli.serve(host=args.host, port=args.port)
+    return cluster_cli.work()
 
 
 _COMMANDS: Final[dict[str, Callable[[argparse.Namespace], int]]] = {

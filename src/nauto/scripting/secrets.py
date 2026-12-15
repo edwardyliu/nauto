@@ -1,7 +1,7 @@
 """``nauto.secret``: passwords, tokens and API keys without leaking them.
 
 ``nauto.secret("SHOP_PASSWORD")`` returns the value from the job's secrets (``--secret``
-locally, secrets configured on the job service's workers) or the environment variable
+locally, secrets configured on the cluster's workers) or the environment variable
 ``SHOP_PASSWORD`` (or ``NAUTO_SECRET_SHOP_PASSWORD``). From then on the value is masked
 as ``***`` in logs, step labels, error messages and results.
 """

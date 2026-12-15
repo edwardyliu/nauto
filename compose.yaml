@@ -1,10 +1,11 @@
-# nauto job service: API + UI, browser workers and Redis.
+# nauto cluster: the gateway (API, live view, web UI), browser workers and Redis.
 #
-#   cp .env.example .env      # then set NAUTO_REDIS_PASSWORD, NAUTO_API_TOKEN (and SMTP)
+#   cp .env.example .env      # then set NAUTO_REDIS_PASSWORD and NAUTO_API_TOKEN
 #   docker compose up -d --build
 #   open http://127.0.0.1:5000
 #
 # Scale browser workers with:  docker compose up -d --scale worker=4
+# Workers drain on `docker compose stop` (running jobs finish or are handed back).
 
 name: nauto
 
@@ -21,16 +22,12 @@ x-hardening: &hardening
 x-nauto-env: &nauto-env
   NAUTO_LOG_LEVEL: ${NAUTO_LOG_LEVEL:-info}
   NAUTO_REDIS_URL: redis://:${NAUTO_REDIS_PASSWORD:?set NAUTO_REDIS_PASSWORD in .env}@redis:6379/0
-  NAUTO_SMTP_HOST: ${NAUTO_SMTP_HOST:-}
-  NAUTO_SMTP_PORT: ${NAUTO_SMTP_PORT:-587}
-  NAUTO_SMTP_USERNAME: ${NAUTO_SMTP_USERNAME:-}
-  NAUTO_SMTP_PASSWORD: ${NAUTO_SMTP_PASSWORD:-}
-  NAUTO_SMTP_STARTTLS: ${NAUTO_SMTP_STARTTLS:-true}
-  NAUTO_SMTP_SSL: ${NAUTO_SMTP_SSL:-false}
-  NAUTO_SMTP_SENDER: ${NAUTO_SMTP_SENDER:-nauto@localhost}
-  NAUTO_ALLOWED_RECIPIENT_DOMAINS: ${NAUTO_ALLOWED_RECIPIENT_DOMAINS:-}
-  # Scripts created in the web UI (unset it in both services for a read-only catalog).
+  # The script library edited in the web UI (unset it in both services for a read-only one).
   NAUTO_SCRIPTS_DIR: /scripts
+  # Screenshots, traces and downloads: workers write them, the gateway serves them.
+  NAUTO_ARTIFACTS_DIR: /artifacts
+  # The browser of runs that name none (workers serve it unless NAUTO_LABELS says otherwise).
+  NAUTO_BROWSER: ${NAUTO_BROWSER:-chromium}
 
 services:
   redis:
@@ -52,10 +49,10 @@ services:
     environment:
       REDIS_PASSWORD: ${NAUTO_REDIS_PASSWORD:?set NAUTO_REDIS_PASSWORD in .env}
 
-  api:
+  gateway:
     <<: *hardening
     build: .
-    image: nauto:2
+    image: nauto:3
     command: ["serve", "--host", "0.0.0.0", "--port", "5000"]
     ports:
       - "127.0.0.1:5000:5000"     # loopback only; put TLS in front to expose it
@@ -65,7 +62,8 @@ services:
       # Scripts are code: the API (and the web UI) require this token. Workers never see it.
       NAUTO_API_TOKEN: ${NAUTO_API_TOKEN:?set NAUTO_API_TOKEN in .env}
     volumes:
-      - scripts:/scripts          # the API writes scripts; workers only read them
+      - scripts:/scripts          # the gateway writes scripts; workers only read them
+      - artifacts:/artifacts:ro
     depends_on:
       redis:
         condition: service_healthy
@@ -78,12 +76,18 @@ services:
 
   worker:
     <<: *hardening
-    image: nauto:2
+    image: nauto:3
     command: ["worker"]
     environment:
       <<: *nauto-env
-      NAUTO_CONCURRENCY: ${NAUTO_CONCURRENCY:-4}
+      # Jobs and sessions one worker runs at once (and the browser contexts it keeps).
+      NAUTO_CAPACITY: ${NAUTO_CAPACITY:-4}
+      NAUTO_CONCURRENCY: ${NAUTO_CAPACITY:-4}
       NAUTO_JOB_TIMEOUT: ${NAUTO_JOB_TIMEOUT:-600}
+      # The browsers this worker serves, e.g. "chromium,firefox,webkit" (default NAUTO_BROWSER).
+      NAUTO_LABELS: ${NAUTO_LABELS:-}
+      # A stopping worker lets running jobs finish for this long, then hands them back.
+      NAUTO_DRAIN_SECONDS: ${NAUTO_DRAIN_SECONDS:-60}
       # Users supply URLs, so pages may not reach private networks (Redis, cloud
       # metadata, ...). Every browser connection goes through nauto's egress proxy.
       # Only set this to false if workers must test sites on private networks.
@@ -93,13 +97,15 @@ services:
       # no capabilities, read-only, no-new-privileges). To keep Chromium's sandbox as
       # well, add compose.sandbox.yaml (see "Running untrusted content" in README.md).
       NAUTO_CHROMIUM_SANDBOX: ${NAUTO_CHROMIUM_SANDBOX:-false}
-      # Seconds between live-view screenshots shown in the web UI ("none" turns it off).
+      # Seconds between live-view screenshots, taken only while someone watches ("none": off).
       NAUTO_LIVE_VIEW_INTERVAL: ${NAUTO_LIVE_VIEW_INTERVAL:-1}
       # Secrets for scripts (nauto.secret("SHOP_PASSWORD")): the only part of the worker's
       # environment that reaches the script host. Uncomment and set them in .env.
       # NAUTO_SECRET_SHOP_PASSWORD: ${NAUTO_SECRET_SHOP_PASSWORD:-}
     volumes:
       - scripts:/scripts:ro
+      - artifacts:/artifacts
+    stop_grace_period: 90s        # longer than NAUTO_DRAIN_SECONDS
     shm_size: 1gb                 # Chromium needs more than Docker's 64 MB /dev/shm
     mem_limit: 4g
     pids_limit: 1024
@@ -110,6 +116,7 @@ services:
 
 volumes:
   scripts: {}
+  artifacts: {}
 
 networks:
   frontend: {}

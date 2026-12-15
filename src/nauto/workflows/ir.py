@@ -1,6 +1,6 @@
 """The workflow intermediate representation (IR).
 
-Every declarative format (JSON, XML, CSV and legacy journal JSON) compiles into the same
+Every declarative format (JSON, XML, CSV) compiles into the same
 immutable, validated objects defined here:
 
 * a :class:`Workflow` is a named, ordered tuple of steps plus default variables;
@@ -17,7 +17,7 @@ import json
 import re
 from collections.abc import Mapping
 from types import MappingProxyType
-from typing import Annotated, ClassVar, Final, Literal, Self, get_args, get_origin
+from typing import Annotated, Any, ClassVar, Final, Literal, Self, get_args, get_origin
 
 from pydantic import (
     BaseModel,
@@ -70,6 +70,7 @@ __all__ = [
     "WaitForUrl",
     "Workflow",
     "action_name",
+    "dump_workflow",
     "templated_fields",
 ]
 
@@ -841,3 +842,18 @@ class Workflow(BaseModel):
     """Default variable values; job variables override them."""
     steps: Annotated[tuple[Step, ...], Field(min_length=1, max_length=10_000)]
     """The steps, executed in order."""
+
+
+def dump_workflow(workflow: Workflow) -> dict[str, Any]:
+    """Canonical JSON form of a workflow: defaults omitted, ``action`` always present."""
+    data: dict[str, Any] = workflow.model_dump(
+        mode="json", exclude_defaults=True, exclude={"steps"}
+    )
+    data["steps"] = [
+        {
+            "action": action_name(type(step)),
+            **step.model_dump(mode="json", exclude_defaults=True, exclude={"action"}),
+        }
+        for step in workflow.steps
+    ]
+    return data

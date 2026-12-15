@@ -5,7 +5,6 @@ Accepted shapes::
     {"name": "...", "steps": [{"action": "goto", "url": "..."}, ...]}   # one workflow
     {"workflows": [{...}, {...}]}                                        # several
     [{...}, {...}]                                                       # several
-    {"name": "...", "env": "...", "commands": [...]}                     # legacy journal
 
 Hardening: the size limit is enforced before decoding; duplicate keys, ``NaN`` and
 ``Infinity`` are rejected; nesting deeper than ``Limits.max_depth`` is rejected; numbers
@@ -20,7 +19,6 @@ from typing import Any, Final
 
 from nauto.core.errors import ParseError
 from nauto.workflows.ir import Workflow
-from nauto.workflows.parsers import legacy
 from nauto.workflows.parsers.common import Limits, Location, build_step, build_workflow, suggest
 
 __all__ = ["parse_json", "workflow_from_mapping"]
@@ -109,7 +107,11 @@ def parse_json(text: str, *, source: str, default_name: str, limits: Limits) -> 
     """Parse a JSON document into workflows."""
     document = decode(text, source=source, limits=limits)
     if isinstance(document, Mapping) and "commands" in document:
-        return [legacy.convert(document, source=source)]
+        raise ParseError(
+            'this is a nauto 1 journal ({"commands": [...]}), which nauto 3 no longer reads: '
+            "convert it once with nauto 2 (nauto compile journal.json > workflow.json)",
+            source=source,
+        )
 
     items: Sequence[object]
     if isinstance(document, list):

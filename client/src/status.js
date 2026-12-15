@@ -1,4 +1,4 @@
-// Task / job status presentation and time formatting.
+// Run / job status presentation and time formatting.
 
 export const STATUS = {
   queued: { label: 'Queued', color: 'default' },
@@ -6,6 +6,7 @@ export const STATUS = {
   passed: { label: 'Passed', color: 'success' },
   failed: { label: 'Failed', color: 'error' },
   error: { label: 'Error', color: 'warning' },
+  cancelled: { label: 'Cancelled', color: 'default' },
   skipped: { label: 'Skipped', color: 'default' },
   ignored: { label: 'Ignored', color: 'default' },
 }
