@@ -1,6 +1,6 @@
 ---
 name: nauto-contributing
-description: Change the nauto code base itself (the browser-automation repository) - add a Page/Element method, a workflow action, an MCP tool, a driver capability or a browser driver, fix a bug, keep the generated sync API, references and docs in step, and pass the layered-architecture, typing and docs tests. Use when working inside the nauto repository rather than using nauto as a library.
+description: Change the nauto code base itself (the nauto repository) - add a Page/Element method, a workflow action, an MCP tool, a driver capability or a browser driver, fix a bug, keep the generated sync API, references and docs in step, and pass the layered-architecture, typing and docs tests. Use when working inside the nauto repository rather than using nauto as a library.
 ---
 
 # Working on nauto

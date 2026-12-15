@@ -594,7 +594,7 @@ configuration does.
 ## 14. Running scripts on your machine
 
 ```bash
-pip install "nauto @ git+https://github.com/edwardyliu/browser-automation.git"
+pip install "nauto @ git+https://github.com/edwardyliu/nauto.git"
 playwright install chromium              # or use your installed Chrome: --channel chrome
 nauto new check.py                       # a small script to start from
 python check.py                          # a browser window opens

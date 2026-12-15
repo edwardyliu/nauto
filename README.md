@@ -90,7 +90,7 @@ if __name__ == "__main__":
 ## Quick start
 
 ```bash
-git clone https://github.com/edwardyliu/browser-automation.git && cd browser-automation
+git clone https://github.com/edwardyliu/nauto.git && cd nauto
 pip install .                     # or: uv sync
 playwright install chromium       # browser binaries (or use your Chrome: --channel chrome)
 
@@ -136,8 +136,8 @@ Start your own script with `nauto new my_script.py`. With `uv sync`, prefix comm
 nauto is not published on PyPI; install it from this repository:
 
 ```bash
-pip install "nauto @ git+https://github.com/edwardyliu/browser-automation.git"          # library + CLI
-pip install "nauto[cluster] @ git+https://github.com/edwardyliu/browser-automation.git" # + cluster
+pip install "nauto @ git+https://github.com/edwardyliu/nauto.git"          # library + CLI
+pip install "nauto[cluster] @ git+https://github.com/edwardyliu/nauto.git" # + cluster
 pip install ".[cluster,mcp]"                 # or, from a clone (mcp: the MCP server)
 playwright install chromium                  # or firefox / webkit
 playwright install --with-deps chromium      # Linux: also installs system libraries

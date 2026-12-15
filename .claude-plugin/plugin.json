@@ -5,8 +5,8 @@
   "author": {
     "name": "Edward Y. Liu"
   },
-  "homepage": "https://github.com/edwardyliu/browser-automation",
-  "repository": "https://github.com/edwardyliu/browser-automation",
+  "homepage": "https://github.com/edwardyliu/nauto",
+  "repository": "https://github.com/edwardyliu/nauto",
   "keywords": ["browser-automation", "testing", "cross-browser", "playwright", "webdriver", "mcp"],
   "mcpServers": {
     "nauto": {

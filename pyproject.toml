@@ -26,8 +26,8 @@ dependencies = [
 ]
 
 [project.urls]
-Homepage = "https://github.com/edwardyliu/browser-automation"
-Documentation = "https://github.com/edwardyliu/browser-automation#readme"
+Homepage = "https://github.com/edwardyliu/nauto"
+Documentation = "https://github.com/edwardyliu/nauto#readme"
 
 [project.optional-dependencies]
 cluster = [

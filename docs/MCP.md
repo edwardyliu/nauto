@@ -83,7 +83,7 @@ nauto skills install                 # into ./.claude/skills (--user: ~/.claude/
 ```
 
 The repository is also a Claude Code plugin that bundles the skills with this server:
-`/plugin marketplace add edwardyliu/browser-automation`, then `/plugin install nauto@nauto`.
+`/plugin marketplace add edwardyliu/nauto`, then `/plugin install nauto@nauto`.
 
 Errors are JSON with nauto's stable `code` (`ELEMENT_NOT_FOUND`, `AMBIGUOUS_LOCATOR`,
 `ELEMENT_NOT_ACTIONABLE`, `CHECK_FAILED`, `SESSION_NOT_FOUND` ...), a `message`, a
