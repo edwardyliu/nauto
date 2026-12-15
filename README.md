@@ -233,7 +233,9 @@ def tour(page: nauto.Page, query: str = "tea") -> dict[str, object]:
     page.capture_responses("*/api/prices*")  # the JSON the page fetches itself
     page.click("text=Show prices")
     prices = page.wait_for_response("*/api/prices*").json()
-    items = page.extract({"products": nauto.each(".product", {"name": "h2", "url": "a::attr(href)"})})
+    items = page.extract(
+        {"products": nauto.each(".product", {"name": "h2", "url": "a::attr(href)"})}
+    )
     page.screenshot("results", full_page=True)
     nauto.log(f"{len(items['products'])} products for {query!r}")
     return {"prices": prices, **items}

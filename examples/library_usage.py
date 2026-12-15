@@ -43,7 +43,7 @@ async def main(base_url: str) -> nauto.RunReport:
         async for result in runner.stream(jobs):  # results as soon as each run finishes
             print(f"{result.status.value:<7} {result.name}: {result.value}")
         # The same runner (and its warm browser) runs workflows and other tasks too.
-        report = await runner.run(
+        return await runner.run(
             [
                 nauto.Job.of(
                     SIGNUP,
@@ -52,7 +52,6 @@ async def main(base_url: str) -> nauto.RunReport:
                 nauto.Job.of_task(headline, {"base_url": base_url}),
             ]
         )
-    return report
 
 
 if __name__ == "__main__":
