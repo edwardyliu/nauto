@@ -22,7 +22,7 @@ import contextlib
 import logging
 from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass, field
-from typing import Generic, TypeVar
+from typing import TypeVar
 
 from nauto.core.errors import BrowserLaunchError
 from nauto.drivers.base import BrowserHandle
@@ -43,7 +43,7 @@ class PoolStats:
 
 
 @dataclass(eq=False)
-class _Pod(Generic[BrowserT]):
+class _Pod[BrowserT: BrowserHandle]:
     browser: BrowserT
     slot: int
     active: int = 0
@@ -53,7 +53,7 @@ class _Pod(Generic[BrowserT]):
 
 
 @dataclass(eq=False)
-class _Slot(Generic[BrowserT]):
+class _Slot[BrowserT: BrowserHandle]:
     index: int
     pod: _Pod[BrowserT] | None = None
     launch: asyncio.Future[_Pod[BrowserT]] | None = None
@@ -61,7 +61,7 @@ class _Slot(Generic[BrowserT]):
 
 
 @dataclass(eq=False)
-class Lease(Generic[BrowserT]):
+class Lease[BrowserT: BrowserHandle]:
     """Permission to open one context in :attr:`browser` until released."""
 
     browser: BrowserT
@@ -75,7 +75,7 @@ class Lease(Generic[BrowserT]):
         self.healthy = False
 
 
-class BrowserPool(Generic[BrowserT]):
+class BrowserPool[BrowserT: BrowserHandle]:
     def __init__(
         self,
         launch: Callable[[], Awaitable[BrowserT]],

@@ -5,6 +5,8 @@ nauto 3 unchanged, unless one of its selectors matches several elements (see
 [strict selectors](#strict-selectors)). The rest of this page lists what moved, what
 was removed and what to do instead.
 
+nauto 3 needs **Python 3.12 or later** (3.12 to 3.15 are tested); nauto 2 ran on 3.11.
+
 - [What is new](#what-is-new)
 - [Scripts and the library](#scripts-and-the-library)
 - [The command line](#the-command-line)

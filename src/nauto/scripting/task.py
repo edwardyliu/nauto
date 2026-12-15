@@ -39,7 +39,7 @@ import typing
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Final, Generic, Literal, ParamSpec, TypeVar, get_args, get_origin, overload
+from typing import Any, Final, Literal, ParamSpec, TypeVar, get_args, get_origin, overload
 
 from nauto.core.errors import ConfigError, InputError
 
@@ -90,7 +90,7 @@ class Param:
         return str(self.annotation).replace("typing.", "")
 
 
-class Task(Generic[P, R]):
+class Task[**P, R]:
     """A function marked with :func:`task`. Calling it calls the function unchanged."""
 
     __name__: str
@@ -212,7 +212,7 @@ def _type_hints(function: Callable[..., Any]) -> dict[str, Any]:
 
 
 @overload
-def task(function: Callable[P, R], /) -> Task[P, R]: ...
+def task[**P, R](function: Callable[P, R], /) -> Task[P, R]: ...
 
 
 @overload
@@ -221,7 +221,7 @@ def task(
 ) -> Callable[[Callable[P, R]], Task[P, R]]: ...
 
 
-def task(
+def task[**P, R](
     function: Callable[P, R] | None = None,
     /,
     *,

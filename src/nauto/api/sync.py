@@ -10,7 +10,7 @@ from __future__ import annotations
 import re
 from collections.abc import Mapping, Sequence
 from pathlib import Path
-from typing import Any, TypeVar
+from typing import Any
 
 from nauto.api.aio import (
     AsyncBrowser,
@@ -35,10 +35,10 @@ from nauto.core.results import Artifact
 
 __all__ = ["Browser", "Element", "Frame", "Page"]
 
-WrapperT = TypeVar("WrapperT", bound=SyncObject[Any])
 
-
-def _optional(cls: type[WrapperT], value: Any, bridge: Bridge) -> WrapperT | None:
+def _optional[WrapperT: SyncObject[Any]](
+    cls: type[WrapperT], value: Any, bridge: Bridge
+) -> WrapperT | None:
     return None if value is None else cls(value, bridge)
 
 

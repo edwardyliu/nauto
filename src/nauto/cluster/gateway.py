@@ -195,7 +195,7 @@ def endpoint(handler: Handler, *, open: bool = False) -> Handler:
     return wrapped
 
 
-async def _json(request: Request, model: type[ModelT]) -> ModelT:
+async def _json[ModelT: BaseModel](request: Request, model: type[ModelT]) -> ModelT:
     if request.headers.get("content-type", "").split(";")[0].strip() != "application/json":
         raise _Fail(415, "send JSON (Content-Type: application/json)")
     limit = _gateway(request).settings.max_request_bytes

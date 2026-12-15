@@ -70,7 +70,7 @@ def references(template: str) -> set[str]:
     return names
 
 
-def render_step(step: StepT, variables: Mapping[str, str]) -> StepT:
+def render_step[StepT: BaseStep](step: StepT, variables: Mapping[str, str]) -> StepT:
     """Return ``step`` with all templated fields rendered and the result re-validated.
 
     Re-validation guarantees that values produced by substitution still satisfy the

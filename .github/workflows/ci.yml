@@ -19,7 +19,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python: ["3.11", "3.12", "3.13"]
+        python: ["3.12", "3.13", "3.14", "3.15"]
     env:
       NAUTO_REQUIRE_BROWSER: "1" # integration tests fail (not skip) without a browser
       NAUTO_CONFORMANCE_BROWSERS: chromium # every engine and driver: the conformance job

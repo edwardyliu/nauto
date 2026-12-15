@@ -129,7 +129,7 @@ def _fail(exc: BaseException) -> ToolError:
     )
 
 
-def _tool(function: Callable[P, Awaitable[T]]) -> Callable[P, Awaitable[T]]:
+def _tool[**P, T](function: Callable[P, Awaitable[T]]) -> Callable[P, Awaitable[T]]:
     """Report nauto's errors (and bad arguments) as structured tool errors."""
 
     @functools.wraps(function)

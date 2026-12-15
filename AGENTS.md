@@ -9,7 +9,7 @@ read the skills in `skills/` (start with `skills/nauto/SKILL.md`).
 ## Commands
 
 ```bash
-uv sync --all-extras                      # Python 3.11+ environment with dev tools
+uv sync --all-extras                      # Python 3.12+ environment with dev tools
 uv run ruff format && uv run ruff check   # format and lint (CI runs both with --check)
 uv run mypy                               # strict typing of src and tests
 uv run pytest tests/unit tests/cluster    # fast: no browser, no Redis (fakeredis)

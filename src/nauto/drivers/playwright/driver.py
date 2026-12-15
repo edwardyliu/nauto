@@ -89,7 +89,7 @@ _CUSTOM_EVENT: Final = (
 )
 
 
-def _translated(
+def _translated[S, **P, T](
     method: Callable[Concatenate[S, P], Awaitable[T]],
 ) -> Callable[Concatenate[S, P], Coroutine[Any, Any, T]]:
     """Translate Playwright exceptions raised by ``method`` into nauto's."""

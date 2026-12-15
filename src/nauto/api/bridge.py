@@ -20,7 +20,7 @@ import contextlib
 import threading
 import time
 from collections.abc import Callable, Coroutine
-from typing import Any, Final, Generic, TypeVar
+from typing import Any, Final, TypeVar
 
 from nauto.api.aio import AsyncPage
 from nauto.core.errors import TaskCancelledError
@@ -161,7 +161,7 @@ def unwrap(value: Any) -> Any:
     return value._impl if isinstance(value, SyncObject) else value
 
 
-class SyncObject(Generic[ImplT]):
+class SyncObject[ImplT]:
     """Base of the generated synchronous classes: an async object plus its bridge."""
 
     __slots__ = ("_bridge", "_impl")

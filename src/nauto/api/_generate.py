@@ -194,7 +194,6 @@ def _imports(annotations: set[str]) -> str:
     modules.setdefault("nauto.api.bridge", set()).update(
         {"Bridge", "SyncObject", "SyncPageExtras", "unwrap"}
     )
-    modules.setdefault("typing", set()).add("TypeVar")
     stdlib = ["re"] if any("re." in text for text in annotations) else []
     lines = ["from __future__ import annotations", ""]
     lines += [f"import {name}" for name in stdlib]
@@ -222,8 +221,9 @@ def render() -> str:
             parts.append("\n" + code)
         classes.append("".join(parts))
     helper = (
-        'WrapperT = TypeVar("WrapperT", bound=SyncObject[Any])\n\n\n'
-        "def _optional(cls: type[WrapperT], value: Any, bridge: Bridge) -> WrapperT | None:\n"
+        "def _optional[WrapperT: SyncObject[Any]](\n"
+        "    cls: type[WrapperT], value: Any, bridge: Bridge\n"
+        ") -> WrapperT | None:\n"
         "    return None if value is None else cls(value, bridge)\n"
     )
     annotations.add("Any")

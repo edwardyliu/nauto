@@ -727,7 +727,7 @@ still to be recorded here.
 | `client` (Vitest) | UI: sign-in, run list and detail, results, live view, logs and filters, completion notices, workers, cancelling, the script editor (Python template, tasks as you type, saving, running tasks with inputs and browsers, duplicating, deleting, the Python and workflow references) | happy-dom |
 
 CI (`.github/workflows/ci.yml`) runs ruff, `mypy --strict`, the reference freshness
-check and the full suite on Python 3.11 to 3.13 with Chromium's sandbox enabled; runs the
+check and the full suite on Python 3.12 to 3.15 with Chromium's sandbox enabled; runs the
 example tests and the conformance suite on Linux (Chromium, Firefox, WebKit, Firefox and
 Chrome over WebDriver) and Windows (Chrome, Edge); and builds and tests the UI.
 `.github/workflows/macos.yml` runs the same on macOS (WebKit, and Safari where

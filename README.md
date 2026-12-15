@@ -130,7 +130,7 @@ Start your own script with `nauto new my_script.py`. With `uv sync`, prefix comm
 
 | Requirement | Version |
 |---|---|
-| Python | 3.11 or later |
+| Python | 3.12 to 3.15 |
 | A browser | Playwright's Chromium/Firefox/WebKit builds, or an installed Chrome/Edge |
 | Node.js (web UI only) | 22.12 or later |
 | Redis (cluster only) | 6.2 or later |
@@ -833,7 +833,7 @@ a script's own network calls.
 ## Development
 
 ```bash
-uv sync --all-extras                       # Python 3.11+ environment with dev tools
+uv sync --all-extras                       # Python 3.12+ environment with dev tools
 uv run playwright install chromium         # or set NAUTO_TEST_CHANNEL=chrome
 uv run ruff format && uv run ruff check    # format + lint
 uv run mypy                                # strict type checking (src and tests)

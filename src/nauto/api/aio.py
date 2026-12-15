@@ -329,7 +329,7 @@ async def _recorded_args(ctx: RunContext, args: tuple[Any, ...]) -> tuple[Any, .
 E = TypeVar("E", bound="AsyncElement")
 
 
-def _read(
+def _read[E: "AsyncElement", **P, T](
     method: Callable[Concatenate[E, P], Awaitable[T]],
 ) -> Callable[Concatenate[E, P], Coroutine[Any, Any, T]]:
     """Name the element in the errors of a read that is not recorded as a step
