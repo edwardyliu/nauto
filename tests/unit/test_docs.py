@@ -49,6 +49,7 @@ FOREIGN_FLAGS = frozenset(
         "--count",
         "--directory",
         "--dns",
+        "--group",
         "--init",
         "--junitxml",
         "--locked",
@@ -186,3 +187,27 @@ def test_the_capability_matrix_is_current() -> None:
     assert section == capability_matrix(), (
         "run: python -c 'from nauto.drivers import capability_matrix; print(capability_matrix())'"
     )
+
+
+# ---------------------------------------------------------------- the documentation site
+API_PAGES = sorted((ROOT / "docs" / "api").glob("*.rst"))
+DOCUMENTED = re.compile(
+    r"^\.\. (?:auto(?:class|function|exception|data)|py:(?:function|data))::\s+(\w+)", re.M
+)
+
+
+def test_the_api_reference_documents_every_public_name() -> None:
+    documented = {
+        name for page in API_PAGES for name in DOCUMENTED.findall(page.read_text("utf-8"))
+    }
+    missing = set(nauto.__all__) - {"__version__"} - documented
+    assert not missing, f"add these to a page in docs/api: {sorted(missing)}"
+
+
+def test_the_site_has_every_generated_reference() -> None:
+    from nauto import docgen
+
+    conf = (ROOT / "docs" / "conf.py").read_text(encoding="utf-8")
+    for name in set(docgen.PAGES) - {"api"}:  # docs/api replaces the one-page summary
+        assert (ROOT / "docs" / "reference" / f"{name}.md").is_file(), name
+        assert f'"reference/{name}": "{name}"' in conf, name
