@@ -1,14 +1,15 @@
 [project]
 name = "nauto"
-version = "2.0.0"
-description = "Browser automation in plain Python: scripts that run on your machine, or in parallel on a scalable job service."
+version = "3.0.0"
+description = "Browser automation and cross-browser testing in plain Python, from a library to a distributed cluster, with an MCP server for AI agents."
 readme = "README.md"
 requires-python = ">=3.11"
 authors = [{ name = "Edward Y. Liu" }]
-keywords = ["browser-automation", "playwright", "web-scraping", "ui-testing", "workflow"]
+keywords = ["browser-automation", "cross-browser-testing", "playwright", "webdriver-bidi", "pytest", "mcp", "ai-agents", "web-scraping"]
 classifiers = [
     "Development Status :: 4 - Beta",
     "Framework :: AsyncIO",
+    "Framework :: Pytest",
     "Intended Audience :: Developers",
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3.11",
@@ -23,6 +24,10 @@ dependencies = [
     "pydantic>=2.14.4",
     "websockets>=15",
 ]
+
+[project.urls]
+Homepage = "https://github.com/edwardyliu/browser-automation"
+Documentation = "https://github.com/edwardyliu/browser-automation#readme"
 
 [project.optional-dependencies]
 cluster = [
@@ -53,7 +58,6 @@ dev = [
     "pytest-asyncio>=1.5.0",
     "ruff>=0.17.7",
     "types-defusedxml>=0.7.0.20260504",
-    "types-waitress>=3.0.1.20261202",
 ]
 
 [build-system]
@@ -62,6 +66,10 @@ build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/nauto"]
+
+# The agent skills ship inside the package (nauto/_skills), for `nauto skills install`.
+[tool.hatch.build.targets.wheel.force-include]
+"skills" = "nauto/_skills"
 
 [tool.uv]
 default-groups = ["dev"]
@@ -84,8 +92,6 @@ strict = true
 warn_unreachable = true
 plugins = ["pydantic.mypy"]
 files = ["src", "tests"]
-# Scripts shipped in the operator catalog are data the service analyses, not modules.
-exclude = ["src/nauto/server/catalog/"]
 
 [tool.pydantic-mypy]
 init_forbid_extra = true

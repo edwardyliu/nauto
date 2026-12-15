@@ -1,9 +1,12 @@
 # nauto
 
-**Browser automation in plain Python, from one script on your laptop to many browsers on
-a cluster.** Write a function, mark it with `@nauto.task`, and it receives a browser page
-to drive: go to pages, click, fill in forms, read tables, wait for things, check
-results, take screenshots. Then run the same file three ways:
+**Browser automation and cross-browser testing in plain Python, from one script on your
+laptop to many browsers on a cluster, and for AI agents.** Write a function, mark it with
+`@nauto.task`, and it receives a browser page to drive: go to pages, click, fill in
+forms, read tables, wait for things, check results, take screenshots. The same API runs
+pytest tests in Chrome, Edge, Firefox, Safari/WebKit and Opera, and an MCP server lets
+agents drive browsers and turn what they did into scripts and tests. Run a script three
+ways:
 
 - **with Python**: `python script.py` opens a browser window and you watch it work;
 - **with the CLI**: `nauto run script.py --data rows.csv -j 8` runs it once per data row,
@@ -36,7 +39,7 @@ if __name__ == "__main__":
 - [Installation](#installation)
 - [Writing scripts](#writing-scripts) (the full guide: [docs/SCRIPTING.md](docs/SCRIPTING.md))
 - [Browser tests with pytest](#browser-tests-with-pytest)
-- [AI agents (MCP)](#ai-agents-mcp)
+- [AI agents (MCP and skills)](#ai-agents-mcp-and-skills)
 - [Running scripts](#running-scripts): [locally](#on-your-machine) ·
   [on the cluster](#on-the-cluster) · [from your code](#from-your-own-code)
 - [JSON, XML and CSV workflows](#json-xml-and-csv-workflows)
@@ -46,7 +49,7 @@ if __name__ == "__main__":
 - [Security](#security)
 - [Troubleshooting](#troubleshooting)
 - [Development](#development)
-- [Migrating](#migrating)
+- [Migrating](#migrating) (the full guide: [docs/MIGRATING.md](docs/MIGRATING.md))
 
 ## Features
 
@@ -75,6 +78,12 @@ if __name__ == "__main__":
   egress proxy, can block private networks and restrict hosts, including on redirects.
   The cluster runs scripts in a separate process with a minimal environment, never
   runs a script just to inspect it, and requires an access token.
+- **Every browser.** Chrome, Edge, Firefox, Safari/WebKit and Chromium-based browsers
+  such as Opera, through Playwright or WebDriver BiDi, behind one driver port; a pytest
+  plugin runs each test in every browser you name.
+- **Made for agents.** An MCP server, page snapshots with element refs, recording and
+  export to scripts and tests, structured errors with codes and hints, and agent skills
+  whose references are generated from the code.
 - **Declarative workflows too.** JSON, XML and CSV workflows still
   compile to the same validated steps and run on the same engine.
 
@@ -238,7 +247,9 @@ def tour(page: nauto.Page, query: str = "tea") -> dict[str, object]:
     page.capture_responses("*/api/prices*")  # the JSON the page fetches itself
     page.click("text=Show prices")
     prices = page.wait_for_response("*/api/prices*").json()
-    items = page.extract({"products": nauto.each(".product", {"name": "h2", "url": "a::attr(href)"})})
+    items = page.extract(
+        {"products": nauto.each(".product", {"name": "h2", "url": "a::attr(href)"})}
+    )
     page.screenshot("results", full_page=True)
     nauto.log(f"{len(items['products'])} products for {query!r}")
     return {"prices": prices, **items}
@@ -273,12 +284,26 @@ with `--nauto-trace retain-on-failure`, a trace) under `./nauto-artifacts`, name
 failure report and in JUnit properties. See [docs/TESTING.md](docs/TESTING.md) for the
 fixtures, options and marks; `examples/tests/` is a complete example.
 
-## AI agents (MCP)
+## AI agents (MCP and skills)
 
 `nauto mcp` (with `pip install "nauto[mcp]"`) lets AI agents drive browsers through the
 Model Context Protocol: open sessions, read pages as snapshots whose elements carry refs,
 act on them, check results with `expect`, and export what they did as a nauto script, a
 pytest test or a JSON workflow. See [docs/MCP.md](docs/MCP.md).
+
+Agent skills teach coding agents to use nauto: writing scripts (`nauto`), cross-browser
+tests (`nauto-testing`), driving browsers through MCP (`nauto-browser-agent`), running
+the cluster (`nauto-cluster`) and changing nauto itself (`nauto-contributing`).
+
+```bash
+nauto skills install            # copies them to ./.claude/skills (--user: ~/.claude/skills)
+nauto docs api                  # references generated from the installed code: api,
+                                # actions, errors, settings, cli, browsers, tools
+```
+
+The repository is also a Claude Code plugin bundling the skills and the MCP server
+(`.claude-plugin/`), and [`llms.txt`](llms.txt) indexes the documentation.
+[AGENTS.md](AGENTS.md) is for agents working on this repository.
 
 ## Running scripts
 
@@ -552,6 +577,8 @@ nauto actions [NAME]     list workflow actions, or describe one
 nauto mcp                browser sessions as tools for AI agents (needs nauto[mcp])
 nauto serve              the cluster gateway: API + web UI   (needs nauto[cluster])
 nauto worker             a cluster worker                    (needs nauto[cluster])
+nauto docs [NAME]        print a reference generated from the code (api, errors, tools ...)
+nauto skills list|install|path   the agent skills; install copies them to .claude/skills
 ```
 
 `nauto run` options (a script that calls `nauto.main()` takes the same options):
@@ -811,46 +838,32 @@ uv run mypy                                # strict type checking (src and tests
 uv run pytest                              # unit, cluster and integration tests
 uv run pytest tests/unit                   # fast tests, no browser needed
 uv run python -m nauto.api._generate    # after changing nauto/api/aio.py
+uv run nauto docs --write                  # refresh generated references (skills/, llms.txt)
 
 cd client && npm ci && npm test && npm run build    # web UI
 ```
 
-The synchronous API (`nauto/automation/sync.py`) is generated from the asynchronous one;
-a test fails while it is stale. Integration tests start a local copy of `examples/site`
+The synchronous API (`nauto/api/sync.py`) and the references under `skills/*/references`
+are generated from the code; tests fail while they are stale. [AGENTS.md](AGENTS.md)
+lists the repository's rules. Integration tests start a local copy of `examples/site`
 and drive a real browser (`NAUTO_TEST_BROWSER`, `NAUTO_TEST_CHANNEL`), headless. They are
 skipped when no browser can be launched, unless `NAUTO_REQUIRE_BROWSER=1` (set in CI). The
 architecture and design decisions are described in [docs/DESIGN.md](docs/DESIGN.md).
 
 ## Migrating
 
-**From `.nauto` scripts** (the Python-like language of nauto 2.0's preview): scripts are now
-real Python. Rewrite a `.nauto` file as a `@nauto.task` function: `goto(url)` becomes
-`page.goto(url)`, `extract(...)` plus `${name}` becomes `value = page.text(...)`, and
-`log(...)` becomes `nauto.log(...)`. The guide has a
-[translation table](docs/SCRIPTING.md#19-moving-from-nauto-scripts). Loading a `.nauto`
-file now fails with that hint.
+[docs/MIGRATING.md](docs/MIGRATING.md) covers moving to nauto 3 from nauto 2 (module
+moves, strict selectors, the job service becoming the cluster, removed features), from
+`.nauto` scripts and from nauto 1. In short:
 
-**From the nauto 2 job service:** the service is now the [cluster](#the-cluster). Install
-the `cluster` extra (`server` still works as an alias). `/api/run` and `/api/tasks` are
-`/api/runs`, with `inputs` instead of `variables` and a `browsers` list; `nauto submit`
-gains `--browser`. The orders table, the operator catalog, `/api/job`, `/api/scan`,
-`/api/keys` and emailed reports are gone; keep workflows and scripts in the script
-library (`NAUTO_SCRIPTS_DIR`) instead.
-
-**From nauto 1:**
-- **Workflows:** nauto 3 no longer reads v1 journal files (`{"name", "env", "commands":
-  [...]}`). Convert them once with nauto 2 (install this repository at commit `e33d18f`,
-  then `nauto compile old.json > new.json`), which translates them to steps.
-- **Code:** `project.server.tasks.ina` (`Job`, `Task`, `Command`, `Driver`) is replaced by
-  Python tasks (`nauto.task`, `nauto.Page`), or `nauto.Workflow` with the step classes in
-  `nauto.workflows.ir`, `nauto.Job` and `nauto.Runner`.
-- **Running:** `python -m project.server` / `manage.py run_worker` become `nauto serve` /
-  `nauto worker`; `nauto.sh` and the geckodriver download become `playwright install`.
-- **Behaviour changes:**
-  - Undefined variables fail the step instead of printing `N/F`.
-  - Failed steps fail the job instead of being silently skipped.
-  - Each user runs in an isolated session, and users run in parallel.
-  - Reports gain `status` and `error` columns.
+- Scripts keep working; a selector that matches several elements now fails with
+  `AMBIGUOUS_LOCATOR` instead of using the first (`NAUTO_STRICT_SELECTORS=false`
+  restores the old behaviour).
+- `page.playwright_page` is gone; nauto drives browsers through its own driver port.
+- The job service is the [cluster](#the-cluster): install the `cluster` extra (`server`
+  still works), use `/api/runs` instead of `/api/run`, and keep workflows and scripts in
+  the script library (`NAUTO_SCRIPTS_DIR`) instead of the catalog. Orders, emailed
+  reports and nauto 1 journal files are no longer supported.
 
 ## Credits
 

@@ -1,0 +1,35 @@
+# nauto
+
+> Browser automation and cross-browser testing in plain Python (Chrome, Edge,
+> Firefox, Safari/WebKit, Opera), from a library to a distributed cluster, with an
+> MCP server so AI agents can drive browsers.
+
+## Docs
+
+- [README.md](README.md): Overview, installation, the command line, settings, the cluster
+- [docs/SCRIPTING.md](docs/SCRIPTING.md): The scripting guide: writing tasks with the full Python API
+- [docs/TESTING.md](docs/TESTING.md): Cross-browser tests with the pytest plugin
+- [docs/BROWSERS.md](docs/BROWSERS.md): Browsers, drivers and the capability matrix
+- [docs/MCP.md](docs/MCP.md): The MCP server for AI agents
+- [docs/CLUSTER.md](docs/CLUSTER.md): The cluster: gateway, workers, HTTP API
+- [docs/MIGRATING.md](docs/MIGRATING.md): Moving from nauto 2 (and 1) to nauto 3
+- [docs/DESIGN.md](docs/DESIGN.md): Architecture and design decisions
+- [AGENTS.md](AGENTS.md): How to work on this repository
+
+## Skills
+
+- [skills/nauto/SKILL.md](skills/nauto/SKILL.md): Write, run and debug browser automation in Python with nauto (tasks that drive Chrome, Edge, Firefox, Safari/WebKit or Opera; scraping, form filling, end-to-end flows; JSON/XML/CSV workflows)
+- [skills/nauto-browser-agent/SKILL.md](skills/nauto-browser-agent/SKILL.md): Drive live browsers through nauto's MCP server (tools browser_open, navigate, page_snapshot, click, type, fill_form, expect, export_script ...) to explore a site, complete a web task, reproduce a bug, or record a flow and export it as a nauto script, pytest test or JSON workflow
+- [skills/nauto-cluster/SKILL.md](skills/nauto-cluster/SKILL.md): Deploy, scale, operate and use a nauto cluster (gateway `nauto serve`, workers `nauto worker`, Redis Streams queues per browser): submit scripts and workflows across many browsers and data rows, follow runs, open remote browser sessions, autoscale workers, diagnose stuck or failed runs
+- [skills/nauto-contributing/SKILL.md](skills/nauto-contributing/SKILL.md): Change the nauto code base itself (the browser-automation repository) - add a Page/Element method, a workflow action, an MCP tool, a driver capability or a browser driver, fix a bug, keep the generated sync API, references and docs in step, and pass the layered-architecture, typing and docs tests
+- [skills/nauto-testing/SKILL.md](skills/nauto-testing/SKILL.md): Write, run and debug cross-browser end-to-end tests with nauto's pytest plugin (page fixture, expect assertions, --browser matrix over Chrome, Edge, Firefox, Safari/WebKit, Opera; failure screenshots, traces, JUnit; flaky test diagnosis)
+
+## Reference (generated from the code)
+
+- [skills/nauto/references/api.md](skills/nauto/references/api.md): The Python API with signatures
+- [skills/nauto/references/actions.md](skills/nauto/references/actions.md): Workflow actions and fields
+- [skills/nauto/references/errors.md](skills/nauto/references/errors.md): Error codes and what to do
+- [skills/nauto/references/settings.md](skills/nauto/references/settings.md): Runner and cluster settings
+- [skills/nauto/references/cli.md](skills/nauto/references/cli.md): Commands and options
+- [skills/nauto-testing/references/browsers.md](skills/nauto-testing/references/browsers.md): Browser names and capabilities
+- [skills/nauto-browser-agent/references/tools.md](skills/nauto-browser-agent/references/tools.md): MCP tools and arguments

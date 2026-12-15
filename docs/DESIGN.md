@@ -1,7 +1,8 @@
 # nauto design
 
-This document describes how nauto 2 is built and why. For usage, see the
-[README](../README.md).
+This document describes how nauto 3 is built and why. For usage, see the
+[README](../README.md); for the plan and history of the nauto 3 rewrite,
+[V3-ARCHITECTURE.md](V3-ARCHITECTURE.md).
 
 - [1. Goals](#1-goals)
 - [2. Architecture](#2-architecture)
@@ -121,7 +122,7 @@ an optional extra (`pip install 'nauto[cluster]'`).
 | `drivers/fake.py` | In-memory driver that records every call (unit tests, users' tests) |
 | `workflows/ir.py` | Step classes (`Goto`, `Click`, `DragAndDrop`, ...), `Workflow`, action registry and aliases, templated-field metadata |
 | `workflows/template.py` | Single-pass `${name}` substitution and per-step rendering with re-validation |
-| `workflows/parsers/` | Limits, alias resolution, positional binding, JSON/XML/CSV readers, v1 importer, data rows |
+| `workflows/parsers/` | Limits, alias resolution, positional binding, JSON/XML/CSV readers, data rows |
 | `api/aio.py` | `AsyncBrowser`, `AsyncPage`, `AsyncFrame`, `AsyncElement`, `Response`, `each` |
 | `api/sync.py`, `api/_generate.py` | The synchronous classes, generated from `aio.py` |
 | `api/snapshot.js`, `api/recording.py` | Page snapshots with refs; recorded actions and their export as scripts, tests and workflows |
@@ -145,6 +146,7 @@ an optional extra (`pip install 'nauto[cluster]'`).
 | `scripting/local.py` | `nauto.run()` for tasks |
 | `scripting/host.py` | The script host process (JSON-lines protocol) |
 | `cli.py`, `client.py`, `logconfig.py` | CLI, `nauto submit`, structured logging |
+| `docgen.py`, `skills.py` | References generated from the code (`nauto docs`), the agent skills shipped in the package (`nauto skills`) |
 | `cluster/` | Settings, request and job models (`protocol.py`), Redis Streams queues and run state (`store.py`), workers (`worker.py`), script host driver (`hosting.py`), script library (`library.py`), editor reference, Starlette gateway with token access (`gateway.py`), `serve`/`worker` commands |
 
 
@@ -213,6 +215,21 @@ sequenceDiagram
   second, and the selected job's frame is an `<img>` refreshed every second, which is
   also what tells workers the job is watched. API clients can follow a run live with
   the SSE stream instead.
+
+### Documentation for agents
+
+Agents learn nauto from four skills in `skills/` (writing scripts, cross-browser tests,
+driving browsers through MCP, operating the cluster) and one for changing nauto itself.
+They are short and task-oriented; the detail lives in references generated from the
+code by `nauto.docgen`: the API with signatures, workflow actions, error codes with what
+to do, settings, the command line, browsers and capabilities, and the MCP tools. The
+same pages are `nauto docs NAME`, MCP resources (`nauto://reference/*`,
+`nauto://skills/*`) and `llms.txt`. Skills ship inside the wheel (`nauto/_skills`);
+`nauto skills install` copies them to `.claude/skills/`, and `.claude-plugin/` makes the
+repository a plugin bundling them with the MCP server. Tests keep all of it honest:
+generated files must be current, links must resolve, and every Python example in the
+skills and guides may call only methods that exist, with keyword arguments they accept
+(`tests/unit/apicheck.py`).
 
 ## 3. Input pipeline
 
@@ -696,17 +713,21 @@ still to be recorded here.
 | **Buffered event flushing** | Writing to Redis per event | Keeps Redis latency off the browser loop: events are batched every 300 ms in pipelined writes. |
 | **Strict selectors in scripts, first match in workflows** | First match everywhere (nauto 2) | An action on an ambiguous selector is usually a bug in a test, and the error lists the candidates (`AMBIGUOUS_LOCATOR`); workflows keep v1/Selenium semantics for existing XPath-heavy journals. `strict_selectors=False` restores first-match actions in scripts. |
 | **v1 importer and business logic removed (nauto 3)** | Keep them | The orders screens, catalog and email reports served one deployment; journals can be converted once with nauto 2. Less code to secure. |
+| **Skills over generated references** | Hand-written API docs for agents; docs only in the MCP server | Agents hallucinate APIs they half-remember: references generated from signatures and docstrings cannot drift, and a test checks every example call against the real signatures. Short skills keep an agent's context for the task. |
 | **Dropped** | | The `rq-dashboard` container, wildcard CORS, the Flask debug server, v1's hard-coded "GET google.com" step after every task, the `setup.py` shell script and the geckodriver download. |
 
 ## 9. Testing strategy
 
 | Suite | What it covers | Browser |
 |---|---|---|
-| `tests/unit` | IR rules, templates, every parser (including a cross-format equivalence test), config and local defaults, network checks, egress proxy, artifacts, executor semantics, tasks and input conversion, static analysis (including that it never runs code), script loading, the sync bridge, the generated sync API (fresh and identical signatures), Python tasks in the runner (threads, results, tracebacks, retries, timeouts, secrets), run events and live view, pool behaviour, runner scheduling, CLI, and docs kept in sync (examples parse and use only existing API) | Fakes (`tests/support.py`) |
+| `tests/unit` | IR rules, templates, every parser (including a cross-format equivalence test), config and local defaults, network checks, egress proxy, artifacts, executor semantics, tasks and input conversion, static analysis (including that it never runs code), script loading, the sync bridge, the generated sync API (fresh and identical signatures), Python tasks in the runner (threads, results, tracebacks, retries, timeouts, secrets), run events and live view, pool behaviour, runner scheduling, CLI, the MCP server's tools and gates, recording and export, the architecture's import rules, and docs and skills kept in sync (examples parse and call only existing API with accepted keywords; generated references current; links resolve) | The fake driver |
+| `tests/conformance` | One suite over every available browser and driver: locators, actionability, frames, dialogs, network interception, snapshots and refs, export; skips by capability | Whatever `NAUTO_CONFORMANCE_BROWSERS` names (Chrome and Firefox over WebDriver here) |
 | `tests/integration` | The Python API against the demo site (navigation, forms, extraction, waits, mouse and keyboard, frames, tabs, dialogs, files, network capture and mocking, sessions, artifacts, errors, standalone sessions), the script host in a real process, workflow action groups, cookie isolation, parallel speed-up, crash recovery, network policy incl. redirect blocking, live-view frames, every example (also with `python script.py`), the CLI end to end | Real Chromium (or `NAUTO_TEST_CHANNEL=chrome`), headless, against `examples/site` |
 | `tests/cluster` | Streams, leases, take-over, dead letters, idempotent results, run closing, cancellation, draining, fan-out over rows and browsers, Python runs through a real script host, remote sessions, SSE, frames on demand, the gateway's access control and hardening, the script library, artifacts | fakeredis, fake driver |
 | `client` (Vitest) | UI: sign-in, run list and detail, results, live view, logs and filters, completion notices, workers, cancelling, the script editor (Python template, tasks as you type, saving, running tasks with inputs and browsers, duplicating, deleting, the Python and workflow references) | happy-dom |
 
-CI (`.github/workflows/ci.yml`) runs ruff, `mypy --strict` and the full suite on Python
-3.11 to 3.13 with Chromium's sandbox enabled, and builds and tests the UI. Firefox and
-WebKit are supported through Playwright but are not exercised by the suite.
+CI (`.github/workflows/ci.yml`) runs ruff, `mypy --strict`, the reference freshness
+check and the full suite on Python 3.11 to 3.13 with Chromium's sandbox enabled; runs the
+example tests and the conformance suite on Linux (Chromium, Firefox, WebKit, Firefox and
+Chrome over WebDriver), Windows (Chrome, Edge) and macOS (WebKit, Safari); and builds and
+tests the UI.

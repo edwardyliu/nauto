@@ -66,7 +66,24 @@ With Claude Code: `claude mcp add nauto -- nauto mcp --browser chrome`.
 | Opt-in | `run_script` (`--allow-code`), `evaluate` (`--allow-evaluate`) |
 
 Resources: `nauto://reference/actions` (workflow steps), `nauto://reference/api` (the
-Python API) and `nauto://browsers` (browsers and capabilities).
+Python API), `nauto://reference/errors` (error codes and what to do),
+`nauto://browsers` (browsers and capabilities) and `nauto://skills/<name>` (the agent
+skills, e.g. `nauto://skills/nauto-browser-agent`). Every tool's arguments:
+`nauto docs tools`.
+
+## Skills and the Claude Code plugin
+
+nauto ships agent skills that teach an agent to use it: `nauto` (scripts),
+`nauto-testing` (cross-browser pytest tests), `nauto-browser-agent` (these tools),
+`nauto-cluster` and `nauto-contributing`.
+
+```bash
+nauto skills list
+nauto skills install                 # into ./.claude/skills (--user: ~/.claude/skills)
+```
+
+The repository is also a Claude Code plugin that bundles the skills with this server:
+`/plugin marketplace add edwardyliu/browser-automation`, then `/plugin install nauto@nauto`.
 
 Errors are JSON with nauto's stable `code` (`ELEMENT_NOT_FOUND`, `AMBIGUOUS_LOCATOR`,
 `ELEMENT_NOT_ACTIONABLE`, `CHECK_FAILED`, `SESSION_NOT_FOUND` ...), a `message`, a

@@ -115,7 +115,13 @@ async def test_page_content_is_marked_untrusted() -> None:
 async def test_resources_and_script_checks() -> None:
     async with mcp.Client(build_server(fake())) as client:
         uris = {str(r.uri) for r in (await client.list_resources()).resources}
-        assert uris == {"nauto://reference/actions", "nauto://reference/api", "nauto://browsers"}
+        assert {
+            "nauto://reference/actions",
+            "nauto://reference/api",
+            "nauto://reference/errors",
+            "nauto://browsers",
+        } <= uris
+        assert {uri for uri in uris if uri.startswith("nauto://skills/")}
         api = (await client.read_resource("nauto://reference/api")).contents[0]
         assert "snapshot" in api.text  # type: ignore[union-attr]
         checked = await client.call_tool(

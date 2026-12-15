@@ -32,6 +32,8 @@ jobs:
       - run: uv run ruff format --check
       - run: uv run ruff check
       - run: uv run mypy
+      - name: Generated references are current (skills/*/references, llms.txt)
+        run: uv run nauto docs --check
       - name: Install Chromium
         run: uv run playwright install --with-deps chromium
       - name: Allow Chromium's user-namespace sandbox (Ubuntu 24.04 restricts it)

@@ -1,4 +1,4 @@
-"""Keep README.md and docs/SCRIPTING.md synchronized with the code they document."""
+"""Keep README.md, the guides, AGENTS.md and the agent skills in step with the code."""
 
 from __future__ import annotations
 
@@ -10,47 +10,58 @@ from pathlib import Path
 import pytest
 
 import nauto
-from nauto.api import _generate, sync
+from nauto.api import _generate
 from nauto.cli import _parser
 from nauto.cluster.settings import ClusterSettings
 from nauto.core.config import NetworkPolicy, RunnerConfig
 from nauto.workflows.ir import ACTIONS, ALIASES
+from tests.unit.apicheck import problems
 
 ROOT = Path(__file__).resolve().parents[2]
 README = (ROOT / "README.md").read_text(encoding="utf-8")
 SCRIPTING = (ROOT / "docs" / "SCRIPTING.md").read_text(encoding="utf-8")
 EXAMPLE = re.compile(r"<!-- example: (?P<path>[^ ]+) -->\n```[a-z]*\n(?P<body>.*?)```", re.S)
 PYTHON_BLOCK = re.compile(r"```python\n(?P<body>.*?)```", re.S)
+# Every document whose Python examples and command-line flags are checked.
+DOCUMENTS: dict[str, str] = {
+    path.relative_to(ROOT).as_posix(): path.read_text(encoding="utf-8")
+    for path in (
+        ROOT / "README.md",
+        ROOT / "AGENTS.md",
+        *sorted(
+            path
+            for path in (ROOT / "docs").glob("*.md")
+            if path.name not in {"DESIGN.md", "V3-ARCHITECTURE.md"}  # design history and plans
+        ),
+        *sorted((ROOT / "skills").glob("*/SKILL.md")),
+    )
+}
 BLOCKS = [
     pytest.param(match["body"], id=f"{name}-{number}")
-    for name, text in (("readme", README), ("guide", SCRIPTING))
+    for name, text in DOCUMENTS.items()
     for number, match in enumerate(PYTHON_BLOCK.finditer(text), start=1)
 ]
-# Names the examples use for objects of each class.
-OWNERS: dict[str, type] = {
-    "page": sync.Page,
-    "help_page": sync.Page,
-    "other": sync.Page,
-    "browser": sync.Browser,
-    "card": sync.Element,
-    "first": sync.Element,
-    "checkout": sync.Frame,
-}
-ATTRIBUTE = re.compile(rf"\b({'|'.join(OWNERS)})\.([a-z_]+)")
 FOREIGN_FLAGS = frozenset(
     {
         "--add-host",
         "--all-extras",
         "--build",
+        "--count",
         "--directory",
         "--dns",
         "--init",
+        "--junitxml",
+        "--locked",
         "--rm",
         "--scale",
         "--shm-size",
+        "--strict",
         "--with-deps",
     }
 )
+
+# Options of nauto 2 that the migration guide says are gone.
+REMOVED_FLAGS = frozenset({"--burst"})
 
 
 # ---------------------------------------------------------------- README
@@ -86,7 +97,7 @@ def test_every_setting_is_documented() -> None:
 
 # ---------------------------------------------------------------- examples in both documents
 def test_there_are_examples() -> None:
-    assert len(BLOCKS) >= 20
+    assert len(BLOCKS) >= 30
 
 
 @pytest.mark.parametrize("body", BLOCKS)
@@ -96,10 +107,24 @@ def test_python_examples_parse(body: str) -> None:
 
 @pytest.mark.parametrize("body", BLOCKS)
 def test_examples_only_use_api_that_exists(body: str) -> None:
-    for owner, member in ATTRIBUTE.findall(body):
-        assert hasattr(OWNERS[owner], member), f"{owner}.{member} does not exist"
-    for member in re.findall(r"\bnauto\.(\w+)", body):
-        assert hasattr(nauto, member), f"nauto.{member} does not exist"
+    assert not problems(body)
+
+
+def test_the_api_check_catches_mistakes() -> None:
+    wrong = (
+        "page.goto('/', wait='load')\n"
+        "page.find('.a').filter(text='x').click()\n"
+        "expect(page.find('#r')).to_have_txt('x')\n"
+        "nauto.run(task, headles=True)\n"
+        "browser.page.clik('#a')\n"
+    )
+    assert problems(wrong) == [
+        "Element.filter() takes no keyword 'text'",
+        "Page.clik does not exist",
+        "Page.goto() takes no keyword 'wait'",
+        "expect(...).to_have_txt does not exist",
+    ]
+    assert problems("nauto.run(task, headless=True, slow_mo=100)") == []
 
 
 # ---------------------------------------------------------------- docs/SCRIPTING.md
@@ -130,9 +155,12 @@ def test_documented_command_line_options_exist() -> None:
                 parsers.extend(action.choices.values())
     plugin = (ROOT / "src" / "nauto" / "testing" / "plugin.py").read_text(encoding="utf-8")
     known.update(re.findall(r'addoption\(\s*"(--[a-z-]+)"', plugin))  # the pytest plugin's
-    for text in (README, SCRIPTING):
+    for name, text in DOCUMENTS.items():
         for flag in set(re.findall(r"(?<![\w-])--[a-z][a-z-]*[a-z]", text)):
-            assert flag in known or flag in FOREIGN_FLAGS, f"{flag} is not a nauto option"
+            removed = name == "docs/MIGRATING.md" and flag in REMOVED_FLAGS
+            assert flag in known or flag in FOREIGN_FLAGS or removed, (
+                f"{name}: {flag} is not a nauto option"
+            )
 
 
 def test_the_conversion_table_matches_the_code() -> None:

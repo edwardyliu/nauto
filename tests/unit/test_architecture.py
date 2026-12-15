@@ -99,7 +99,9 @@ def test_imports_point_down(module: str) -> None:
         if allowed is not None and not _within(name, *allowed):
             problems.append(f"{name} (allowed: {', '.join(allowed)})")
         framework = ("nauto.cluster", "nauto.cli", "nauto.client")
-        # nauto.main() imports the CLI lazily; nothing else in the library may.
-        if _within(name, *framework) and not _within(module, *framework) and module != "nauto":
+        # nauto.main() imports the CLI lazily, and the reference generator documents its
+        # options; nothing else in the library may.
+        importers = (*framework, "nauto.docgen")
+        if _within(name, *framework) and not _within(module, *importers) and module != "nauto":
             problems.append(f"{name} (the library never imports the CLI or the cluster)")
     assert not problems, f"{module} imports " + "; ".join(problems)

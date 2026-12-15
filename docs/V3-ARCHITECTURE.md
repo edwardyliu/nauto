@@ -1,9 +1,8 @@
 # nauto 3: audit, target architecture and implementation plan
 
-Status: **Phases 1 to 5 done** on `refactor/nauto-v3` (each phase says what landed and
-how it differs from the plan; Phase 5 leaves a list of follow-ups); Phase 6 is a
-proposal. This
-document is the reference for the nauto 3 work; each phase updates it.
+Status: **Phases 1 to 6 done** on `refactor/nauto-v3` (each phase says what landed and
+how it differs from the plan; Phase 5 leaves a list of follow-ups). This document is
+the reference for the nauto 3 work; each phase updates it.
 
 - [1. Goals](#1-goals)
 - [2. Audit of nauto 2](#2-audit-of-nauto-2)
@@ -759,6 +758,52 @@ install`, the plugin manifest, a migration guide from nauto 2, and rewritten
 - **Done when:** every skill's code blocks pass the API check, generated references are
   fresh, and a fresh agent session can write and run a cross-browser test using only the
   skills.
+
+**Status: done.** What landed:
+
+- `skills/`: `nauto` (scripts), `nauto-testing` (cross-browser pytest tests and flaky
+  tests), `nauto-browser-agent` (the MCP loop, errors, safety), `nauto-cluster` (deploy,
+  submit, scale, diagnose) and `nauto-contributing` (recipes for changing nauto).
+- `nauto.docgen`: seven references generated from the code (API with signatures,
+  workflow actions, error codes with what to do, settings, CLI, browsers and
+  capabilities, MCP tools) under `skills/*/references/`, plus `llms.txt`. `nauto docs
+  NAME` prints one page from an installed copy; `--write` and `--check` refresh and
+  verify a checkout (also a CI step and a unit test).
+- `nauto.skills` and `nauto skills list | path | install [--project DIR | --user |
+  --dest DIR] [--force]`; the skills ship in the wheel as `nauto/_skills`.
+- MCP resources `nauto://skills/<name>` and `nauto://reference/errors`; the server's
+  instructions point to them, and its reference resources now come from `docgen`.
+- `.claude-plugin/plugin.json` and `marketplace.json`: the repository is a Claude Code
+  plugin bundling the skills and `nauto mcp`.
+- `AGENTS.md` (commands, layout, rules), `CLAUDE.md` (imports it), `docs/MIGRATING.md`;
+  README (intro, features, agents and skills, commands, development, migration summary)
+  and DESIGN (nauto 3, agent documentation, module map, decisions, testing) revised.
+- `tests/unit/apicheck.py`: example code is checked by following types through the
+  sync API's return annotations, so `page.find(...).filter(text=...)` or
+  `expect(...).to_have_txt` fail; keyword arguments are checked against signatures. It
+  covers README, AGENTS.md, the user guides and the skills. `tests/unit/test_skills.py`:
+  front matter, links, JSON workflows, freshness, the manifest, install, CLI and MCP
+  resources.
+- Packaging: version 3.0.0, description, keywords, project URLs; `types-waitress` and
+  the obsolete catalog exclude removed.
+
+Verification: a fresh agent (a subagent given only the installed skills and the demo
+site, forbidden from reading the repository) wrote a conftest and five tests (form
+success and validation, the shop list and table, delayed content and a loaded list on
+`waits.html`) and ran them in Chrome and Firefox over WebDriver BiDi from one pytest
+command: 10 passed on its first run, re-run here with the same result. Its notes on
+gaps (a relative path in the example conftest, headless as the default, how
+`to_have_count` counts, no negated assertions, how to tell which browsers are
+installed) were fixed in `nauto-testing`. The wheel was built and, unpacked, found its
+skills, installed them and served references.
+
+Deviations and limits:
+
+- README and DESIGN were revised rather than rewritten from scratch.
+- The skills' failure-diagnosis guidance was not exercised by the fresh agent, because
+  nothing failed; the cluster and contributing skills were not tried by a fresh agent.
+- The plugin manifest's format is checked for consistency, not loaded by Claude Code in
+  a test.
 
 ```mermaid
 flowchart LR

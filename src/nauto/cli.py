@@ -10,6 +10,8 @@ Commands::
     nauto actions [NAME]     list workflow actions, or describe one
     nauto mcp                browser sessions as tools for AI agents (``mcp`` extra)
     nauto serve / worker     the cluster gateway and workers (``cluster`` extra)
+    nauto docs [NAME]        print a reference generated from the code (api, tools ...)
+    nauto skills install     install the agent skills into .claude/skills/
 
 A script that ends with ``nauto.main()`` takes the ``run`` options itself:
 ``python script.py --var name=Ada``.
@@ -281,6 +283,40 @@ def _parser() -> argparse.ArgumentParser:
     serve.add_argument("--port", type=int, default=5000)
 
     commands.add_parser("worker", help="run a cluster worker (nauto[cluster])")
+
+    docs = commands.add_parser(
+        "docs", help="print a reference generated from the code (api, actions, tools ...)"
+    )
+    docs.add_argument(
+        "name", nargs="?", metavar="NAME", help="the page to print; without it, list the pages"
+    )
+    docs.add_argument(
+        "--write", action="store_true", help="source checkout: regenerate skills/ and llms.txt"
+    )
+    docs.add_argument(
+        "--check", action="store_true", help="source checkout: fail if a generated file is stale"
+    )
+
+    skills = commands.add_parser("skills", help="list or install the agent skills")
+    skill_commands = skills.add_subparsers(dest="skills_command", required=True, metavar="ACTION")
+    skill_commands.add_parser("list", help="list the skills")
+    skill_commands.add_parser("path", help="print the directory the skills are in")
+    install = skill_commands.add_parser(
+        "install", help="copy the skills to .claude/skills/ of a project or of your home"
+    )
+    install.add_argument("names", nargs="*", metavar="SKILL", help="only these skills")
+    where = install.add_mutually_exclusive_group()
+    where.add_argument(
+        "--project",
+        type=Path,
+        metavar="DIR",
+        help="install into DIR/.claude/skills (default: the current directory)",
+    )
+    where.add_argument("--user", action="store_true", help="install into ~/.claude/skills")
+    where.add_argument("--dest", type=Path, metavar="DIR", help="install into DIR itself")
+    install.add_argument(
+        "--force", action="store_true", help="replace skill directories with other content"
+    )
     return parser
 
 
@@ -690,6 +726,63 @@ def _cmd_server(args: argparse.Namespace) -> int:
     return cluster_cli.work()
 
 
+def _cmd_docs(args: argparse.Namespace) -> int:
+    from nauto import docgen
+
+    if args.write or args.check:
+        root = docgen.source_root()
+        if root is None:
+            print("--write and --check work in a nauto source checkout", file=sys.stderr)
+            return EXIT_INVALID
+        if args.check:
+            stale = docgen.stale(root)
+            for path in stale:
+                print(f"stale: {path.relative_to(root).as_posix()}", file=sys.stderr)
+            if stale:
+                print("run: nauto docs --write", file=sys.stderr)
+            return EXIT_FAILED if stale else EXIT_OK
+        for path in docgen.write(root):
+            print(f"wrote {path.relative_to(root).as_posix()}")
+        return EXIT_OK
+    if args.name is None:
+        width = max(len(name) for name in docgen.PAGES)
+        for name, page in docgen.PAGES.items():
+            print(f"{name:<{width}}  {page.summary}")
+        return EXIT_OK
+    if args.name not in docgen.PAGES:
+        print(f"unknown page {args.name!r}; one of: {', '.join(docgen.PAGES)}", file=sys.stderr)
+        return EXIT_INVALID
+    if args.name == "tools":
+        import importlib.util
+
+        if importlib.util.find_spec("mcp") is None:  # pragma: no cover - extras
+            print("the tools page needs the 'mcp' extra: pip install 'nauto[mcp]'", file=sys.stderr)
+            return EXIT_INVALID
+    sys.stdout.write(docgen.PAGES[args.name].build())
+    return EXIT_OK
+
+
+def _cmd_skills(args: argparse.Namespace) -> int:
+    from nauto import skills
+
+    if args.skills_command == "path":
+        print(skills.skills_dir())
+        return EXIT_OK
+    if args.skills_command == "list":
+        for skill in skills.read_skills():
+            print(f"{skill.name}: {skill.description}")
+        return EXIT_OK
+    if args.dest is not None:
+        destination = args.dest
+    elif args.user:
+        destination = Path.home() / ".claude" / "skills"
+    else:
+        destination = (args.project or Path.cwd()) / ".claude" / "skills"
+    for skill, state in skills.install(destination, args.names, force=args.force):
+        print(f"{state:<9} {skill.name} -> {destination / skill.name}")
+    return EXIT_OK
+
+
 _COMMANDS: Final[dict[str, Callable[[argparse.Namespace], int]]] = {
     "run": _cmd_run,
     "validate": _cmd_validate,
@@ -700,6 +793,8 @@ _COMMANDS: Final[dict[str, Callable[[argparse.Namespace], int]]] = {
     "mcp": _cmd_mcp,
     "serve": _cmd_server,
     "worker": _cmd_server,
+    "docs": _cmd_docs,
+    "skills": _cmd_skills,
 }
 
 
@@ -721,6 +816,8 @@ def _guarded(action: Callable[[], int]) -> int:
         return action()
     except (ParseError, ConfigError, InputError, ScriptError) as exc:
         print(f"error: {exc}", file=sys.stderr)
+        if exc.hint:
+            print(f"hint: {exc.hint}", file=sys.stderr)
         return EXIT_INVALID
     except NautoError as exc:
         print(f"error: {exc}", file=sys.stderr)
